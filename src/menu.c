@@ -648,8 +648,16 @@ static int snd_on = 1;
 static void play(int id) { if (snd_on && snd_ok[id]) audio_ui_play(id); }
 
 /* ---------- state ---------- */
-enum { SC_MAIN, SC_SAVE, SC_LOAD, SC_SET, SC_QUIT, SC_OVERWRITE, SC_BUSY, SC_MIC, SC_QUIT_NOSAVE, SC_KEYS };
+enum { SC_MAIN, SC_SAVE, SC_LOAD, SC_SET, SC_QUIT, SC_OVERWRITE, SC_BUSY, SC_MIC, SC_QUIT_NOSAVE, SC_KEYS, SC_OCR };
 static int enabled = -1, inited, open_, scr, sel_main, sel_slot, sel_set, dirty_top, dirty_bot;
+
+/* OCR lookup (Tier 1) */
+#include "ocr_lookup.h"
+static OcrResult ocr_res;
+static int ocr_have, ocr_scroll, ocr_busy;
+static char ocr_msg[96];
+static void ocr_open(void);
+
 #define MAIN_BRI 6                                /* sel_main: the main page's Brightness row, under the tiles */
 static int main_col;                              /* the tiles' column the d-pad came down from (back up to it) */
 static char busy_msg[96];
@@ -662,9 +670,9 @@ static canvas CV[2];
 static int pw[2], ph[2];
 
 /* rows of Quick settings that exist on this setup */
-enum { ROW_VOL, ROW_BRI, ROW_MIC };
+enum { ROW_VOL, ROW_BRI, ROW_MIC, ROW_OCR };
 static int rows[4], nrows;
-static void make_rows(void) { nrows = 0; rows[nrows++] = ROW_VOL; rows[nrows++] = ROW_BRI; rows[nrows++] = ROW_MIC; }
+static void make_rows(void) { nrows = 0; rows[nrows++] = ROW_VOL; rows[nrows++] = ROW_BRI; rows[nrows++] = ROW_MIC; rows[nrows++] = ROW_OCR; }
 
 static int setup(void) {
     if (inited) return inited > 0;
@@ -1073,9 +1081,14 @@ static void draw_bottom(void) {
             }
             box(c, gx0, y, gx1, y + rh, S(10), bw, sel ? C_LIGHT : C_LINE, sel ? C_BLUE : C_PANEL);
             int k = S(2) < 2 ? 2 : S(2);
-            bitmap(c, IC_MIC, 12, gx0 + S(16), y + (rh - 12 * k) / 2, k, sel ? C_ONSEL : C_LIGHT);
-            text(c, &F_MED, "Microphone", gx0 + S(56), y + (rh - S(20)) / 2.0f - S(1), S(20), sel ? C_ONSEL : C_LIGHT, 0, 0);
-            text(c, &F_MED, "Test / blow", gx1 - S(18), y + (rh - S(20)) / 2.0f - S(1), S(20), sel ? C_ONSEL : C_CYAN, 0, 2);
+            if (id == ROW_MIC) {
+                bitmap(c, IC_MIC, 12, gx0 + S(16), y + (rh - 12 * k) / 2, k, sel ? C_ONSEL : C_LIGHT);
+                text(c, &F_MED, "Microphone", gx0 + S(56), y + (rh - S(20)) / 2.0f - S(1), S(20), sel ? C_ONSEL : C_LIGHT, 0, 0);
+                text(c, &F_MED, "Test / blow", gx1 - S(18), y + (rh - S(20)) / 2.0f - S(1), S(20), sel ? C_ONSEL : C_CYAN, 0, 2);
+            } else { /* ROW_OCR */
+                text(c, &F_MED, "OCR lookup", gx0 + S(16), y + (rh - S(20)) / 2.0f - S(1), S(20), sel ? C_ONSEL : C_LIGHT, 0, 0);
+                text(c, &F_MED, "Read Japanese text", gx1 - S(18), y + (rh - S(20)) / 2.0f - S(1), S(20), sel ? C_ONSEL : C_CYAN, 0, 2);
+            }
             y += rh + gap;
         }
         const char *help = "";
@@ -1083,6 +1096,7 @@ static void draw_bottom(void) {
         case ROW_VOL: help = "Left / right to change, or tap the bar"; break;
         case ROW_BRI: help = "Left / right to change, both screens"; break;
         case ROW_MIC: help = "A live meter of the mic, and a blow for games that ask for one"; break;
+        case ROW_OCR: help = "Read Japanese text on screen (Kotonohate dictionary)"; break;
         }
         text(c, &F_REG, help, gx0 + S(4), y + S(6), S(16), C_GREY, gx1 - gx0, 0);
     }
@@ -1144,11 +1158,45 @@ static void draw_bottom(void) {
         if (n > 1) text(c, &F_REG, l2, x0 + S(22), my1 + S(50), S(16), C_BODY, x1 - x0 - S(44), 0);
         text(c, &F_REG, "A: blow for 3 s, for when the real mic isn't picked up", gx0 + S(4), y1 + S(16), S(16), C_GREY, gx1 - gx0, 0);
     }
+    else if (s == SC_OCR) {
+        draw_header(c, "OCR lookup", "Japanese text on screen", 1);
+        if (ocr_busy) {
+            text(c, &F_MED, ocr_msg, gx0 + S(10), gy0 + S(20), S(22), C_LIGHT, gx1-gx0, 0);
+        } else if (!ocr_have) {
+            text(c, &F_MED, ocr_msg[0] ? ocr_msg : "No Japanese text found", gx0 + S(10), gy0 + S(20), S(20), C_GREY, gx1-gx0, 0);
+            text(c, &F_REG, "Tip: use on a screen showing Japanese dialogue/text.", gx0 + S(10), gy0 + S(60), S(16), C_DIM, gx1-gx0, 0);
+        } else {
+            int y = gy0;
+            char info[96];
+            snprintf(info, sizeof(info), "%d line%s  %.0fms", ocr_res.n_lines, ocr_res.n_lines==1?"":"s", ocr_res.total_ms);
+            text(c, &F_REG, info, gx1 - S(8), gy0 - S(18), S(13), C_GREY, 0, 2);
+            for (int i = 0; i < ocr_res.n_lines && y < gy1 - S(20); i++) {
+                OcrLine *ol = &ocr_res.lines[i];
+                box(c, gx0, y, gx1, y + S(28), S(6), 1, C_LINE, C_PANEL);
+                text(c, &F_MED, ol->text[0] ? ol->text : "(?)", gx0 + S(10), y + S(4), S(18), C_LIGHT, gx1-gx0-S(20), 0);
+                y += S(32);
+                /* show top gloss per segmented word, compact */
+                int shown = 0;
+                for (int w = 0; w < ol->n_words && shown < 4 && y < gy1 - S(16); w++) {
+                    OcrWord *ow = &ol->words[w];
+                    if (ow->n_matches <= 0) continue;
+                    OcrMatch *m = &ow->matches[0];
+                    char line[320];
+                    snprintf(line, sizeof(line), "%s  %s  %s", ow->word, m->reading, m->gloss);
+                    text(c, &F_REG, line, gx0 + S(18), y, S(14), C_CYAN, gx1-gx0-S(28), 0);
+                    y += S(18);
+                    shown++;
+                }
+                y += S(6);
+            }
+        }
+    }
     /* footer */
     int fy = c->h - S(56);
     const char *bl = s == SC_MAIN ? "Resume" : "Back", *al = "Select", *mid = "";
     if (s == SC_SAVE) al = "Save"; else if (s == SC_LOAD) al = "Load";
-    else if (s == SC_SET) al = rows[sel_set] == ROW_MIC ? "Open" : "OK";
+    else if (s == SC_SET) al = (rows[sel_set] == ROW_MIC || rows[sel_set] == ROW_OCR) ? "Open" : "OK";
+    else if (s == SC_OCR) al = "";
     else if (s == SC_MIC) al = "Blow for 3 s";
     else if (s == SC_KEYS) al = "OK";
     if (s == SC_MAIN) mid = "D-pad or tap";
@@ -1216,6 +1264,50 @@ static void do_load(int n) {
     } else { if (n >= 0) { undo_ok = 1; last_slot = n; } else undo_ok = 0; }
     play(SND_SELECT); close_menu();
 }
+static void ocr_open(void) {
+    play(SND_SELECT);
+    scr = SC_OCR; ocr_scroll = 0; ocr_busy = 1; ocr_have = 0;
+    snprintf(ocr_msg, sizeof(ocr_msg), "Reading screen...");
+    dirty_bot = dirty_top = 1;
+    memset(&ocr_res, 0, sizeof(ocr_res));
+#ifdef DSFLIP_OCR
+    {
+        static int inited_ocr = 0, init_ok = 0;
+        if (!inited_ocr) {
+            inited_ocr = 1;
+            const char *base = getenv("DSFLIP_OCR_DIR");
+            if (!base || !*base) base = "/usr/share/superdrastic/ocr";
+            char mp[512], sp[512], dp[512];
+            snprintf(mp, sizeof(mp), "%s/VOCR6.2_N_w8g2.vocr", base);
+            snprintf(sp, sizeof(sp), "%s/textspot8_t64n8c16_w8.vtsp", base);
+            snprintf(dp, sizeof(dp), "%s/kotonohate_en.bin", base);
+            FILE *f = fopen(dp, "rb");
+            if (f) fclose(f); else snprintf(dp, sizeof(dp), "%s/dict.bin", base);
+            init_ok = (ocr_lookup_init(mp, sp, dp) == 0);
+            if (!init_ok) snprintf(ocr_msg, sizeof(ocr_msg), "OCR init failed: %.60s", ocr_lookup_last_error());
+        }
+        if (init_ok) {
+            int gw = 512, gh = 384;
+            uint32_t *buf = (uint32_t *)malloc((size_t)gw * gh * 4);
+            if (buf) {
+                if (dsflip_menu_grab_top(buf, gw * 4, gw, gh)) {
+                    ocr_lookup_run(buf, gw, gh, gw * 4, 1 /* already 2x */, &ocr_res);
+                    ocr_have = (ocr_res.n_lines > 0);
+                    if (!ocr_have) snprintf(ocr_msg, sizeof(ocr_msg), "%s", ocr_res.error[0] ? ocr_res.error : "No Japanese text found");
+                } else {
+                    snprintf(ocr_msg, sizeof(ocr_msg), "No screen image to read");
+                }
+                free(buf);
+            } else snprintf(ocr_msg, sizeof(ocr_msg), "Out of memory");
+        }
+    }
+#else
+    snprintf(ocr_msg, sizeof(ocr_msg), "OCR not built in this version");
+#endif
+    ocr_busy = 0;
+    dirty_bot = dirty_top = 1;
+}
+
 static void activate(void) {
     switch (scr) {
     case SC_MAIN:
@@ -1242,6 +1334,7 @@ static void activate(void) {
     case SC_LOAD: if (SL[sel_slot].used) do_load(sel_slot); else play(SND_BACK); break;
     case SC_SET:
         if (rows[sel_set] == ROW_MIC) { scr = SC_MIC; play(SND_SELECT); dirty_bot = 1; }
+        else if (rows[sel_set] == ROW_OCR) { ocr_open(); }
         else play(SND_SELECT);
         break;
     case SC_MIC:
@@ -1273,6 +1366,8 @@ static void back(void) {
     case SC_QUIT: scr = SC_MAIN; dirty_bot = 1; break;
     case SC_QUIT_NOSAVE: scr = SC_QUIT; dirty_bot = 1; break;
     case SC_MIC: scr = SC_SET; dirty_bot = 1; break;
+    case SC_OCR: scr = SC_SET; dirty_bot = 1; break;
+    case SC_KEYS: scr = SC_MAIN; dirty_bot = 1; break;
     default: scr = SC_MAIN; dirty_top = dirty_bot = 1; break;
     }
 }
