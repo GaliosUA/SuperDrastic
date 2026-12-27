@@ -1341,7 +1341,8 @@ void BananaRenderer::DrawScanline(u32 line)
             else
                 Fill(job.DstA, 0xFF000000, job.Px16);
             Output3D = line3d;
-            DoCapture(job.Line);
+            if (!CapHiresCapture(job.Line))
+                DoCapture(job.Line);
         }
         else
             Fill(job.DstA, job.ScreensEnabled ? 0xFFFFFFFF : 0xFF000000, job.Px16);
@@ -1350,7 +1351,8 @@ void BananaRenderer::DrawScanline(u32 line)
     {
         // a capture of the 3D layer and/or source B: unit A stays on the 2D thread (Output2D isn't read)
         Output3D = line3d ? line3d : Rend3D->GetLine(job.Line);
-        DoCapture(job.Line);
+        if (!CapHiresCapture(job.Line))
+            DoCapture(job.Line);
     }
 }
 
@@ -1374,6 +1376,152 @@ u32 BananaRenderer::CaptureHeight() const
 {
     u32 sz = (GPU.CaptureCnt >> 20) & 0x3;
     return sz ? 64 * sz : 128;
+}
+
+// render.cap_hires: a display capture at scale>1 whose source A is the 3D layer (DISPCAPCNT bit 24) or the
+// graphics screen: each captured pixel is the box average of its scale x scale subpixels (3D quarters, or the
+// composite quarters quarter 0 in Output2D[0] and the rest in HiOut), over the opaque subpixels (a fully
+// transparent pixel keeps the average colour quarter 0 would have written, with alpha clear), then DoCapture's
+// own mode/blend arithmetic on that. Quarter 0 alone (what DoCapture reads) samples the hires frame at the
+// even/even subpixels, so a capture a game composites from VRAM (Love Plus+: the portrait, captured from the
+// graphics screen with the 3D layer composited in) stayed aliased however high render.scale was. Returns false
+// when DoCapture should run instead (source B only, or the composite quarters were not drawn).
+bool BananaRenderer::CapHiresCapture(u32 line)
+{
+    if (!Quarter || !BananaCapHires)
+        return false;
+    u32 cnt = GPU.CaptureCnt;
+
+    u32 width, height;
+    u32 sz = (cnt >> 20) & 0x3;
+    if (sz == 0)
+    {
+        width = 128;
+        height = 128;
+    }
+    else
+    {
+        width = 256;
+        height = 64 * sz;
+    }
+    if (line >= height)
+        return true;    // (nothing to write, as in DoCapture)
+
+    u32 dstvram = (cnt >> 16) & 0x3;
+    if (!(GPU.VRAMMap_LCDC & (1 << dstvram)))
+        return true;
+
+    u32 dstmode = (cnt >> 29) & 0x3;
+    if (dstmode == 1)
+        return false;   // source B only: DoCapture's straight copy is already exact
+
+    // source B, as in DoCapture (the blend modes read it)
+    u16* srcB = nullptr;
+    if (cnt & (1 << 25))
+        srcB = GPU.DispFIFOBuffer;
+    else
+    {
+        u32 dispcnt = GPU.GPU2D_A.DispCnt;
+        u32 srcvram = (dispcnt >> 18) & 0x3;
+        if (GPU.VRAMMap_LCDC & (1 << srcvram))
+        {
+            srcB = (u16*)GPU.VRAM[srcvram];
+            u32 offset = line * 256;
+            if (((dispcnt >> 16) & 0x3) != 2)
+                offset += (((cnt >> 26) & 0x3) << 14);
+            srcB += (offset & 0xFFFF);
+        }
+    }
+
+    const u32* rows[16];
+    if (cnt & (1 << 24))
+    {
+        // the 3D layer's quarters (pure 3D lines; the 2D composite reads them but does not write them)
+        for (int k = 0; k < NQ; k++)
+            rows[k] = Quarter(QuarterCtx, line, k);
+    }
+    else
+    {
+        // the graphics screen: quarter 0's composite is in Output2D[0], the other quarters in HiOut
+        // (DrawScanlineFrom draws them while such a capture is on: render.cap_hires there)
+        auto& a = static_cast<BananaRenderer2D&>(*Rend2D_A);
+        if (a.HiLines != NQ)
+            return false;
+        rows[0] = Output2D[0];
+        for (int k = 1; k < NQ; k++)
+            rows[k] = a.HiOut[k - 1];
+    }
+
+    u16* dst = (u16*)GPU.VRAM[dstvram];
+    u32 dstaddr = (((cnt >> 18) & 0x3) << 14) + (line * width);
+    dst += (dstaddr & 0xFFFF);
+    GPU.VRAMDirty[dstvram][(dstaddr * 2) / 512] = true;   // (VRAMDirtyGranularity, as in DoCapture)
+
+    u32 eva = cnt & 0x1F, evb = (cnt >> 8) & 0x1F;
+    if (eva > 16) eva = 16;
+    if (evb > 16) evb = 16;
+
+    for (u32 i = 0; i < width; i++)
+    {
+        // the box average of pixel i's subpixels (the quarters are deinterleaved: index i is native x in each)
+        u32 sr = 0, sg = 0, sb = 0, sa = 0, r = 0, g = 0, b = 0;
+        for (int k = 0; k < NQ; k++)
+        {
+            u32 v = rows[k][i];
+            r += (v >> 1) & 0x1F;
+            g += (v >> 9) & 0x1F;
+            b += (v >> 17) & 0x1F;
+            if ((v >> 24) != 0)
+            {
+                sr += (v >> 1) & 0x1F;
+                sg += (v >> 9) & 0x1F;
+                sb += (v >> 17) & 0x1F;
+                sa++;
+            }
+        }
+        u32 rA, gA, bA, aA;
+        if (sa)
+        {
+            rA = (sr + sa / 2) / sa;
+            gA = (sg + sa / 2) / sa;
+            bA = (sb + sa / 2) / sa;
+            aA = 1;
+        }
+        else
+        {
+            rA = (r + NQ / 2) / (u32)NQ;
+            gA = (g + NQ / 2) / (u32)NQ;
+            bA = (b + NQ / 2) / (u32)NQ;
+            aA = 0;
+        }
+
+        if (dstmode == 0)
+        {
+            dst[i] = rA | (gA << 5) | (bA << 10) | (aA ? 0x8000 : 0);
+        }
+        else if (srcB)
+        {
+            u32 val = srcB[i];
+            u32 rB = val & 0x1F, gB = (val >> 5) & 0x1F, bB = (val >> 10) & 0x1F, aB = val >> 15;
+            u32 rD = ((rA * aA * eva) + (rB * aB * evb) + 8) >> 4;
+            u32 gD = ((gA * aA * eva) + (gB * aB * evb) + 8) >> 4;
+            u32 bD = ((bA * aA * eva) + (bB * aB * evb) + 8) >> 4;
+            u32 aD = (eva > 0 ? aA : 0) | (evb > 0 ? aB : 0);
+            if (rD > 0x1F) rD = 0x1F;
+            if (gD > 0x1F) gD = 0x1F;
+            if (bD > 0x1F) bD = 0x1F;
+            dst[i] = rD | (gD << 5) | (bD << 10) | (aD << 15);
+        }
+        else
+        {
+            u32 rD = ((rA * aA * eva) + 8) >> 4;
+            u32 gD = ((gA * aA * eva) + 8) >> 4;
+            u32 bD = ((bA * aA * eva) + 8) >> 4;
+            u32 aD = (eva > 0 ? aA : 0);
+            dst[i] = rD | (gD << 5) | (bD << 10) | (aD << 15);
+        }
+    }
+    return true;
 }
 
 // unit A on the emulator's thread or not: switched with the 2D thread done with unit A's jobs
@@ -1504,7 +1652,7 @@ void BananaRenderer::DrawScanlineInPlace(u32 line)
             Fill(dstB, 0xFF000000, Out16);
         }
 
-        if (GPU.CaptureEnable)
+        if (GPU.CaptureEnable && !CapHiresCapture(line))
             DoCapture(line);
     }
     else

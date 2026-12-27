@@ -146,6 +146,7 @@ void Banana2DVerifyCount(int what, bool same)
 bool Banana3DShare = true;
 bool Banana3DWait2D = true;
 bool BananaCapNeedA = false;
+bool BananaCapHires = true;
 bool BananaHiresShown = true;
 
 // 15-bit palette colour to the 18-bit internal format; bit 15 is the low green bit
@@ -3069,7 +3070,11 @@ void BananaRenderer2D::DrawScanlineFrom(u32 line, const Banana2DRegs& regs, cons
     // (render.2d_hires_shown: in display mode 0, 2 or 3 unit A's picture isn't shown, EmitA doubles quarter 0 then,
     // and quarter 0 alone is what display capture reads: e.g. Golden Sun: Dark Dawn's title flyover captures unit
     // A and shows the VRAM bank it captured into, every line on the emulator's thread)
-    if (!q3d || !drew3d || (BananaHiresShown && ((R.DispCnt >> 16) & 0x3) != 1))
+    // render.cap_hires: a capture of the graphics screen reads the quarters' box average (BananaRenderer::
+    // CapHiresCapture), so composite the quarters also in modes 0/2/3 while such a capture is on (the picture
+    // shown is quarter 0's either way: EmitA doubles it there)
+    bool capq = BananaCapHires && Parent.GPU.CaptureEnable && !(Parent.GPU.CaptureCnt & (1 << 24));
+    if (!q3d || !drew3d || (!capq && BananaHiresShown && ((R.DispCnt >> 16) & 0x3) != 1))
     {
         CompositeTo(dst);
         if (Banana2DVerify && Raw3D && WindowsOn)

@@ -275,6 +275,7 @@ private:
     void SetAInPlace(bool on);
     bool CaptureNeedsA(u32 line) const;
     u32 CaptureHeight() const;
+    bool CapHiresCapture(u32 line);     // render.cap_hires: box-downsampled capture replaces DoCapture's line
     static void DirectCopy(void*, void* dst, const void* src, u32 len) { memcpy(dst, src, len); }
     bool AInPlace = false;      // unit A drawn on the emulator's thread, its copies written directly
     void PrepareScanlineJob(Job& job, u32 line, u32*& line3d);
