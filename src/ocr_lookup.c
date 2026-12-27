@@ -23,7 +23,7 @@ static SafirDict g_dict;
 static bool g_have_dict;
 static bool g_ready;
 static char g_err[160];
-static uint8_t g_page_cache[SAFIR_L2_PAGE_SIZE * 8];
+static uint8_t *g_page_cache; /* heap, 8xL2 pages */
 
 static double now_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -94,6 +94,30 @@ static void fill_line_utf8(const SafirTextLine *tl, char *out, size_t out_cap) {
     safir_text_line_to_utf8(tl, out, out_cap);
 }
 
+/* Kotonohate glosses often end with "; related word1 word2 ..." (not useful in this UI). Trim it. */
+static void trim_related_words(char *gloss) {
+    char *last = NULL;
+    for (char *p = gloss; *p; p++) {
+        if ((unsigned char)p[0] == ';' && p[1] == ' ') last = p;
+    }
+    if (!last || last == gloss) return;
+    /* only trim if tail looks like related-word list: CJK/kana/spaces/punctuation-like separators, no ASCII letters/digits/periods */
+    int has_cjk = 0;
+    for (unsigned char *p = (unsigned char *)(last + 2); *p; p++) {
+        if (*p >= 0xE2) { has_cjk = 1; /* skip UTF-8 multibyte */ 
+            if ((*p & 0xF0) == 0xE0) p += 2; else if ((*p & 0xF8) == 0xF0) p += 3;
+            continue;
+        }
+        if (*p == ' ' || *p == '\t') continue;
+        if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '.' || *p == '(' || *p == ')' || *p == ':') return;
+    }
+    if (has_cjk) {
+        /* trim trailing space before semicolon too */
+        while (last > gloss && last[-1] == ' ') last--;
+        *last = 0;
+    }
+}
+
 int ocr_lookup_init(const char *model_path, const char *spotter_path, const char *dict_path) {
     if (g_ready) return 0;
     safir_ledger_init();
@@ -115,8 +139,11 @@ int ocr_lookup_init(const char *model_path, const char *spotter_path, const char
         safir_pool_reset(POOL_UI_STATE);
         memset(&g_dict, 0, sizeof(g_dict));
         g_have_dict = safir_dict_load_file(&g_dict, dict_path);
-        if (g_have_dict) safir_dict_set_page_cache(&g_dict, g_page_cache, sizeof(g_page_cache));
-        else set_err(safir_dict_last_error());
+        if (g_have_dict) {
+            size_t pcsz = (size_t)SAFIR_L2_PAGE_SIZE * 8;
+            g_page_cache = (uint8_t *)malloc(pcsz);
+            if (g_page_cache) safir_dict_set_page_cache(&g_dict, g_page_cache, pcsz);
+        } else set_err(safir_dict_last_error());
         /* dict failure is non-fatal: OCR still works */
     }
     g_ready = true;
@@ -215,6 +242,7 @@ int ocr_lookup_run(const uint32_t *xrgb, int w, int h, int stride, int scale, Oc
                     OcrMatch *m = &ol->words[wi].matches[mi];
                     safir_dict_read_entry(&g_dict, &ms[mi], m->headword, sizeof(m->headword),
                                           m->reading, sizeof(m->reading), m->gloss, sizeof(m->gloss));
+                    trim_related_words(m->gloss);
                     m->freq = ms[mi].freq_rank;
                 }
             }

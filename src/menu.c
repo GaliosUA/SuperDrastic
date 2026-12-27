@@ -656,13 +656,18 @@ static int enabled = -1, inited, open_, scr, sel_main, sel_slot, sel_set, dirty_
 static OcrResult ocr_res;
 static int ocr_have, ocr_scroll, ocr_busy;
 static char ocr_msg[96];
+static int ocr_sel;       /* index in flat word list, -1 none */
+static int ocr_show_gloss;
+static int ocr_flat_n;
+static uint8_t ocr_flat_line[64];
+static uint8_t ocr_flat_word[64];
 static void ocr_open(void);
 
 #define MAIN_BRI 6                                /* sel_main: the main page's Brightness row, under the tiles */
 static int main_col;                              /* the tiles' column the d-pad came down from (back up to it) */
 static char busy_msg[96];
 static int b_select = -1;
-static int btn_menu[2] = { -1, -1 }, b_a = -1, b_b = -1, b_x = -1, b_y = -1, b_l = -1, b_r = -1, b_start = -1;
+static int btn_menu[2] = { -1, -1 }, b_a = -1, b_b = -1, b_x = -1, b_y = -1, b_l = -1, b_r = -1, b_start = -1, b_ocr = -1;
 static int b_up = -1, b_down = -1, b_left = -1, b_right = -1;
 static long long mic_until;
 static uint32_t *bgtop;                         /* the game's top frame, dimmed (panel size) */
@@ -886,6 +891,8 @@ static void draw_top(void) {
 
 /* ---------- bottom panel ---------- */
 typedef struct { int x0, y0, x1, y1; } rect;
+static rect R_OCR_WORD[64];
+static int R_OCR_WORD_N;
 static rect R_TILE[6], R_SLOT[NSLOT], R_ROW[4], R_BAR[4], R_FOOT_L, R_FOOT_R, R_HEAD_B, R_DLG_B, R_DLG_A, R_DLG_X, R_UNDO, R_MBRI, R_MBRI_BAR, R_KEYS;
 static int in_rect(rect r, int x, int y) { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1; }
 
@@ -1159,7 +1166,8 @@ static void draw_bottom(void) {
         text(c, &F_REG, "A: blow for 3 s, for when the real mic isn't picked up", gx0 + S(4), y1 + S(16), S(16), C_GREY, gx1 - gx0, 0);
     }
     else if (s == SC_OCR) {
-        draw_header(c, "OCR lookup", "Japanese text on screen", 1);
+        draw_header(c, "OCR lookup", "D-pad: move word  A: gloss  Tap: select", 1);
+        R_OCR_WORD_N = 0;
         if (ocr_busy) {
             text(c, &F_MED, ocr_msg, gx0 + S(10), gy0 + S(20), S(22), C_LIGHT, gx1-gx0, 0);
         } else if (!ocr_have) {
@@ -1170,24 +1178,101 @@ static void draw_bottom(void) {
             char info[96];
             snprintf(info, sizeof(info), "%d line%s  %.0fms", ocr_res.n_lines, ocr_res.n_lines==1?"":"s", ocr_res.total_ms);
             text(c, &F_REG, info, gx1 - S(8), gy0 - S(18), S(13), C_GREY, 0, 2);
-            for (int i = 0; i < ocr_res.n_lines && y < gy1 - S(20); i++) {
+
+            /* Sentence area */
+            for (int i = 0; i < ocr_res.n_lines; i++) {
                 OcrLine *ol = &ocr_res.lines[i];
-                box(c, gx0, y, gx1, y + S(28), S(6), 1, C_LINE, C_PANEL);
-                text(c, &F_MED, ol->text[0] ? ol->text : "(?)", gx0 + S(10), y + S(4), S(18), C_LIGHT, gx1-gx0-S(20), 0);
-                y += S(32);
-                /* show top gloss per segmented word, compact */
-                int shown = 0;
-                for (int w = 0; w < ol->n_words && shown < 4 && y < gy1 - S(16); w++) {
-                    OcrWord *ow = &ol->words[w];
-                    if (ow->n_matches <= 0) continue;
-                    OcrMatch *m = &ow->matches[0];
-                    char line[320];
-                    snprintf(line, sizeof(line), "%s  %s  %s", ow->word, m->reading, m->gloss);
-                    text(c, &F_REG, line, gx0 + S(18), y, S(14), C_CYAN, gx1-gx0-S(28), 0);
-                    y += S(18);
-                    shown++;
+                box(c, gx0, y, gx1, y + S(30), S(6), 1, C_LINE, C_PANEL);
+                text(c, &F_MED, ol->text[0] ? ol->text : "(?)", gx0 + S(10), y + S(5), S(18), C_LIGHT, gx1-gx0-S(20), 0);
+                y += S(34);
+            }
+
+            /* Word chips (selectable) */
+            int wx = gx0;
+            int wy = y;
+            int chip_h = S(24);
+            for (int fi = 0; fi < ocr_flat_n; fi++) {
+                OcrWord *ow = &ocr_res.lines[ocr_flat_line[fi]].words[ocr_flat_word[fi]];
+                int tw = text_w(&F_REG, ow->word, S(14), 9999);
+                int cw = tw + S(16);
+                if (cw < S(28)) cw = S(28);
+                if (wx + cw > gx1 && wx > gx0) { wx = gx0; wy += chip_h + S(4); }
+                int sel = (fi == ocr_sel);
+                box(c, wx, wy, wx + cw, wy + chip_h, S(4), 1, sel ? C_BLUE : C_LINE, sel ? C_BLUE : C_DIMBG);
+                text(c, &F_REG, ow->word, wx + S(8), wy + S(4), S(14), sel ? C_ONSEL : C_CYAN, 0, 0);
+                if (R_OCR_WORD_N < 64) {
+                    R_OCR_WORD[R_OCR_WORD_N] = (rect){ wx, wy, wx + cw, wy + chip_h };
+                    R_OCR_WORD_N++;
                 }
-                y += S(6);
+                wx += cw + S(4);
+            }
+            if (ocr_flat_n == 0) {
+                text(c, &F_REG, "No dictionary words found.", gx0 + S(10), wy, S(15), C_GREY, gx1-gx0-S(20), 0);
+                wy += S(22);
+            } else {
+                wy += chip_h + S(8);
+            }
+
+            /* Divider / gloss area */
+            int gy = wy;
+            if (gy < gy0 + S(120)) gy = gy0 + S(120);
+            fill(c, gx0, gy, gx1, gy + 1, C_LINE, 1.0f);
+            gy += S(8);
+            int gloss_top = gy;
+
+            if (ocr_show_gloss && ocr_sel >= 0 && ocr_sel < ocr_flat_n) {
+                OcrWord *ow = &ocr_res.lines[ocr_flat_line[ocr_sel]].words[ocr_flat_word[ocr_sel]];
+                int gy2 = gloss_top - ocr_scroll;
+                /* selected word title */
+                char title[320];
+                if (ow->matches[0].reading[0] && strcmp(ow->word, ow->matches[0].reading) != 0)
+                    snprintf(title, sizeof(title), "%s  [%s]", ow->word, ow->matches[0].reading);
+                else
+                    snprintf(title, sizeof(title), "%s", ow->word);
+                if (gy2 + S(20) >= gloss_top && gy2 < gy1)
+                    text(c, &F_MED, title, gx0 + S(10), gy2, S(20), C_LIGHT, gx1-gx0-S(20), 0);
+                gy2 += S(28);
+                for (int mi = 0; mi < ow->n_matches; mi++) {
+                    OcrMatch *m = &ow->matches[mi];
+                    if (mi > 0 && m->reading[0] && strcmp(ow->word, m->reading) != 0) {
+                        if (gy2 + S(16) >= gloss_top && gy2 < gy1)
+                            text(c, &F_REG, m->reading, gx0 + S(12), gy2, S(14), C_CYAN, gx1-gx0-S(24), 0);
+                        gy2 += S(20);
+                    }
+                    const char *p = m->gloss;
+                    char ln[256];
+                    int maxw = gx1 - gx0 - S(28);
+                    while (*p) {
+                        while (*p == ' ') p++;
+                        if (!*p) break;
+                        int len = 0; int last_space = -1; ln[0] = 0;
+                        while (p[len] && p[len] != '\n') {
+                            ln[len] = p[len];
+                            if (p[len] == ' ') last_space = len;
+                            len++;
+                            if (len >= (int)sizeof(ln) - 1) break;
+                            ln[len] = 0;
+                            if (text_w(&F_REG, ln, S(15), 9999) > maxw) {
+                                if (last_space > 0) { len = last_space; ln[len] = 0; }
+                                else { len--; if (len < 1) len = 1; ln[len] = 0; }
+                                break;
+                            }
+                        }
+                        ln[len] = 0;
+                        if (gy2 + S(16) >= gloss_top && gy2 < gy1)
+                            text(c, &F_REG, ln, gx0 + S(14), gy2, S(15), C_BODY, gx1-gx0-S(28), 0);
+                        gy2 += S(20);
+                        p += len;
+                        if (*p == '\n') p++;
+                        while (*p == ' ') p++;
+                        if (gy2 > gy1 + S(400)) { p = ""; break; }
+                    }
+                    gy2 += S(6);
+                }
+                if (ow->n_matches == 0 && gy2 + S(16) >= gloss_top && gy2 < gy1)
+                    text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
+            } else {
+                text(c, &F_REG, "Tap a word, or use D-pad left/right then A.", gx0 + S(10), gy, S(15), C_GREY, gx1-gx0-S(20), 0);
             }
         }
     }
@@ -1196,7 +1281,7 @@ static void draw_bottom(void) {
     const char *bl = s == SC_MAIN ? "Resume" : "Back", *al = "Select", *mid = "";
     if (s == SC_SAVE) al = "Save"; else if (s == SC_LOAD) al = "Load";
     else if (s == SC_SET) al = (rows[sel_set] == ROW_MIC || rows[sel_set] == ROW_OCR) ? "Open" : "OK";
-    else if (s == SC_OCR) al = "";
+    else if (s == SC_OCR) al = "Show gloss";
     else if (s == SC_MIC) al = "Blow for 3 s";
     else if (s == SC_KEYS) al = "OK";
     if (s == SC_MAIN) mid = "D-pad or tap";
@@ -1266,7 +1351,7 @@ static void do_load(int n) {
 }
 static void ocr_open(void) {
     play(SND_SELECT);
-    scr = SC_OCR; ocr_scroll = 0; ocr_busy = 1; ocr_have = 0;
+    scr = SC_OCR; ocr_scroll = 0; ocr_busy = 1; ocr_have = 0; ocr_sel = -1; ocr_show_gloss = 0; ocr_flat_n = 0; R_OCR_WORD_N = 0;
     snprintf(ocr_msg, sizeof(ocr_msg), "Reading screen...");
     dirty_bot = dirty_top = 1;
     memset(&ocr_res, 0, sizeof(ocr_res));
@@ -1287,18 +1372,36 @@ static void ocr_open(void) {
             if (!init_ok) snprintf(ocr_msg, sizeof(ocr_msg), "OCR init failed: %.60s", ocr_lookup_last_error());
         }
         if (init_ok) {
-            int gw = 512, gh = 384;
+            int gw = pw[0], gh = ph[0];
             uint32_t *buf = (uint32_t *)malloc((size_t)gw * gh * 4);
-            if (buf) {
-                if (dsflip_menu_grab_top(buf, gw * 4, gw, gh)) {
-                    ocr_lookup_run(buf, gw, gh, gw * 4, 1 /* already 2x */, &ocr_res);
-                    ocr_have = (ocr_res.n_lines > 0);
-                    if (!ocr_have) snprintf(ocr_msg, sizeof(ocr_msg), "%s", ocr_res.error[0] ? ocr_res.error : "No Japanese text found");
-                } else {
-                    snprintf(ocr_msg, sizeof(ocr_msg), "No screen image to read");
+            if (buf && bgtop && gw > 0 && gh > 0) {
+                /* bgtop is the game frame captured at menu open, dimmed to 1/3 brightness. Undim for OCR. */
+                for (int i = 0, n = gw * gh; i < n; i++) {
+                    uint32_t p = bgtop[i];
+                    int r = (p >> 16 & 255) * 256 / 85; if (r > 255) r = 255;
+                    int g = (p >> 8 & 255) * 256 / 85;  if (g > 255) g = 255;
+                    int b = (p & 255) * 256 / 85;        if (b > 255) b = 255;
+                    buf[i] = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
                 }
-                free(buf);
-            } else snprintf(ocr_msg, sizeof(ocr_msg), "Out of memory");
+                ocr_lookup_run(buf, gw, gh, gw * 4, 0 /* auto scale */, &ocr_res);
+                ocr_have = (ocr_res.n_lines > 0);
+                ocr_flat_n = 0;
+                for (int li = 0; li < ocr_res.n_lines && ocr_flat_n < 64; li++) {
+                    OcrLine *ol = &ocr_res.lines[li];
+                    for (int wi = 0; wi < ol->n_words && ocr_flat_n < 64; wi++) {
+                        if (ol->words[wi].n_matches <= 0) continue;
+                        ocr_flat_line[ocr_flat_n] = (uint8_t)li;
+                        ocr_flat_word[ocr_flat_n] = (uint8_t)wi;
+                        ocr_flat_n++;
+                    }
+                }
+                ocr_sel = ocr_flat_n > 0 ? 0 : -1;
+                ocr_show_gloss = 0;
+                if (!ocr_have) snprintf(ocr_msg, sizeof(ocr_msg), "%s", ocr_res.error[0] ? ocr_res.error : "No Japanese text found");
+            } else {
+                snprintf(ocr_msg, sizeof(ocr_msg), "No screen image to read");
+            }
+            free(buf);
         }
     }
 #else
@@ -1350,6 +1453,9 @@ static void activate(void) {
     case SC_QUIT_NOSAVE:
         play(SND_SELECT); close_menu(); bri_save_now(); resume_quit_nosave();
         break;
+    case SC_OCR:
+        if (ocr_sel >= 0 && ocr_sel < ocr_flat_n) { ocr_show_gloss = 1; ocr_scroll = 0; play(SND_SELECT); dirty_bot = 1; }
+        break;
     case SC_KEYS: play(SND_BACK); scr = SC_MAIN; dirty_bot = 1; break;
     }
 }
@@ -1366,7 +1472,10 @@ static void back(void) {
     case SC_QUIT: scr = SC_MAIN; dirty_bot = 1; break;
     case SC_QUIT_NOSAVE: scr = SC_QUIT; dirty_bot = 1; break;
     case SC_MIC: scr = SC_SET; dirty_bot = 1; break;
-    case SC_OCR: scr = SC_SET; dirty_bot = 1; break;
+    case SC_OCR:
+        if (ocr_show_gloss) { ocr_show_gloss = 0; ocr_scroll = 0; dirty_bot = 1; }
+        else { scr = SC_SET; dirty_bot = 1; }
+        break;
     case SC_KEYS: scr = SC_MAIN; dirty_bot = 1; break;
     default: scr = SC_MAIN; dirty_top = dirty_bot = 1; break;
     }
@@ -1398,6 +1507,23 @@ static void nav(int dx, int dy) {
     } else if (scr == SC_SET) {
         if (dy) { int n = sel_set + dy; if (n >= 0 && n < nrows) { sel_set = n; moved = 1; } }
         if (dx) { adjust(dx); return; }
+    } else if (scr == SC_OCR) {
+        if (dx && ocr_flat_n > 0) {
+            int n = ocr_sel + dx;
+            if (n < 0) n = 0;
+            if (n >= ocr_flat_n) n = ocr_flat_n - 1;
+            if (n != ocr_sel) { ocr_sel = n; ocr_scroll = 0; moved = 1; }
+        }
+        if (dy) {
+            if (ocr_show_gloss) { ocr_scroll += dy * 30; if (ocr_scroll < 0) ocr_scroll = 0; moved = 1; }
+            else if (ocr_flat_n > 0) {
+                /* move selection by row-ish step when gloss hidden */
+                int n = ocr_sel + dy;
+                if (n < 0) n = 0;
+                if (n >= ocr_flat_n) n = ocr_flat_n - 1;
+                if (n != ocr_sel) { ocr_sel = n; ocr_scroll = 0; moved = 1; }
+            }
+        }
     }
     if (moved) { play(SND_MOVE); dirty_bot = 1; }
 }
@@ -1435,7 +1561,14 @@ static void tap(int px, int py) {               /* a touch-down on the bottom pa
                 if (id == ROW_VOL) { vol = v; want(vol, -1); } else bri_set(v);
                 play(SND_MOVE); dirty_bot = 1;
             } else if (id == ROW_MIC) activate();
+            else if (id == ROW_OCR) activate();
             else play(SND_MOVE);
+            return;
+        }
+    } else if (scr == SC_OCR) {
+        for (int i = 0; i < R_OCR_WORD_N && i < ocr_flat_n; i++) if (in_rect(R_OCR_WORD[i], px, py)) {
+            ocr_sel = i; ocr_show_gloss = 1; ocr_scroll = 0;
+            play(SND_SELECT); dirty_bot = 1;
             return;
         }
     }
@@ -1445,15 +1578,44 @@ static void tap(int px, int py) {               /* a touch-down on the bottom pa
 /* touch, from dsflip.c's touch thread: queued for the menu loop */
 static pthread_mutex_t tm_ = PTHREAD_MUTEX_INITIALIZER;
 static int tq[16][2], tqn; static volatile int touch_swallow;
+static int touch_last_y, touch_dragging, touch_start_x, touch_start_y;
 int menu_touch_event(int down_change, int down, int x, int y, int xmax, int ymax) {
     if (!open_) {
         if (touch_swallow) { if (down_change && !down) touch_swallow = 0; return 1; }   /* a touch from the menu, still down */
         return 0;
     }
-    if (down_change && down) {
-        pthread_mutex_lock(&tm_);
-        if (tqn < 16) { tq[tqn][0] = x * pw[1] / (xmax + 1); tq[tqn][1] = y * ph[1] / (ymax + 1); tqn++; }
-        pthread_mutex_unlock(&tm_);
+    int px = x * pw[1] / (xmax + 1);
+    int py = y * ph[1] / (ymax + 1);
+    int ocr_scroll_mode = (scr == SC_OCR && ocr_show_gloss);
+    if (ocr_scroll_mode) {
+        if (down_change && down) {
+            touch_start_x = px; touch_start_y = py; touch_last_y = py; touch_dragging = 0;
+        } else if (down && !down_change) {
+            int dy = py - touch_last_y;
+            int total_dy = py - touch_start_y;
+            if (!touch_dragging && (total_dy > 10 || total_dy < -10)) touch_dragging = 1;
+            if (touch_dragging && dy != 0) {
+                ocr_scroll -= dy; /* finger up => content follows finger */
+                if (ocr_scroll < 0) ocr_scroll = 0;
+                dirty_bot = 1;
+            }
+            touch_last_y = py;
+        } else if (down_change && !down) {
+            if (!touch_dragging) {
+                pthread_mutex_lock(&tm_);
+                if (tqn < 16) { tq[tqn][0] = touch_start_x; tq[tqn][1] = touch_start_y; tqn++; }
+                pthread_mutex_unlock(&tm_);
+            }
+            touch_dragging = 0;
+        }
+    } else {
+        /* default: tap on press */
+        if (down_change && down) {
+            pthread_mutex_lock(&tm_);
+            if (tqn < 16) { tq[tqn][0] = px; tq[tqn][1] = py; tqn++; }
+            pthread_mutex_unlock(&tm_);
+        }
+        touch_dragging = 0;
     }
     touch_swallow = down;
     return 1;
@@ -1498,6 +1660,7 @@ static void handle_sdl(const uint8_t *e) {
         else if (b == b_y && scr == SC_LOAD && undo_ok) do_load(-1);
         else if (b == b_x && scr == SC_QUIT) quit_nosave_ask();
         else if (b == b_x && scr == SC_MAIN) keys_open();
+        else if (b == b_ocr && b_ocr >= 0) { ocr_open(); dirty_bot = 1; }
         else if (b == b_up) dir_press(0, -1); else if (b == b_down) dir_press(0, 1);
         else if (b == b_left) dir_press(-1, 0); else if (b == b_right) dir_press(1, 0);
         else if (b == b_l && scr == SC_SET) adjust(-1); else if (b == b_r && scr == SC_SET) adjust(1);
@@ -1540,7 +1703,8 @@ static void menu_run(int start) {
     grab_background();
     dirty_top = dirty_bot = 1;
     play(SND_SELECT);
-    if (start != SC_MAIN) { sel_main = start == SC_SAVE ? 1 : start == SC_LOAD ? 2 : start == SC_SET ? 3 : 5; activate(); }
+    if (start == SC_OCR) { ocr_open(); }
+    else if (start != SC_MAIN) { sel_main = start == SC_SAVE ? 1 : start == SC_LOAD ? 2 : start == SC_SET ? 3 : 5; activate(); }
     redraw();
     usleep(50000);                  /* a frame the shader thread was still finishing may have gone up after ours */
     dirty_top = dirty_bot = 1;
@@ -1626,6 +1790,7 @@ int menu_event(void *ev) {
         b_a = resume_control_button("A"); b_b = resume_control_button("B"); b_x = resume_control_button("X"); b_y = resume_control_button("Y");
         b_l = resume_control_button("L"); b_r = resume_control_button("R"); b_start = resume_control_button("START");
         b_select = resume_control_button("SELECT"); if (b_select < 0) b_select = 8;
+        { const char *oe = getenv("DSFLIP_OCR_BUTTON"); b_ocr = oe ? atoi(oe) : 11; } /* default L3 (left stick click) */
         swap_load();
         b_up = resume_control_button("UP"); b_down = resume_control_button("DOWN"); b_left = resume_control_button("LEFT"); b_right = resume_control_button("RIGHT");
         /* a button DraStic has no control on any more (a setup gone wrong): the RG DS pad's own (retrogame_joypad's
@@ -1646,6 +1811,12 @@ int menu_event(void *ev) {
         int go = pending && !other; pending = 0;
         if (go && lid_vol_since(pending_ms)) { go = 0; dsflip_log("[menu] menu button let go after a volume key (F + volume: brightness): no menu\n"); }
         if (go) menu_run(SC_MAIN);
+        return 1;
+    }
+    if (b == b_ocr && b_ocr >= 0 && !is_menu_btn(b)) {
+        if (dsflip_drastic_menu() || resume_menu_busy()) return 0;
+        if (down) return 1;
+        menu_run(SC_OCR);
         return 1;
     }
     if (pending && down) other = 1;
