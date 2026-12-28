@@ -15,6 +15,7 @@
 #include "safir_ledger.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC  /* screenshot.cpp has the global copy in BananaDS */
 #define STBIW_WINDOWS_UTF8
 #include "third_party/stb_image_write.h"
 
