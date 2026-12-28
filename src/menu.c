@@ -1237,15 +1237,16 @@ static void draw_bottom(void) {
                     snprintf(title, sizeof(title), "%s  [%s]", ow->word, rd);
                 else
                     snprintf(title, sizeof(title), "%s", ow->word);
-                if (gy2 + S(20) >= gloss_top && gy2 < gy1)
+                if (gy2 >= gloss_top && gy2 < gy1)
                     text(c, &F_MED, title, gx0 + S(10), gy2, S(20), C_LIGHT, gx1-gx0-S(20), 0);
-                if (ow->n_matches > 1) {
+                if (ow->n_matches > 1 && gy2 >= gloss_top && gy2 < gy1) {
                     char mind[32]; snprintf(mind, sizeof(mind), "%d/%d", mi + 1, ow->n_matches);
                     text(c, &F_REG, mind, gx1 - S(34), gy2 + S(2), S(13), C_GREY, S(30), 2);
                 }
                 gy2 += S(28);
                 if (ocr_anki_msg[0]) {
-                    text(c, &F_REG, ocr_anki_msg, gx0 + S(12), gy2, S(13), C_CYAN, gx1-gx0-S(24), 0);
+                    if (gy2 >= gloss_top && gy2 < gy1)
+                        text(c, &F_REG, ocr_anki_msg, gx0 + S(12), gy2, S(13), C_CYAN, gx1-gx0-S(24), 0);
                     gy2 += S(20);
                 }
                 if (m) {
@@ -1269,7 +1270,7 @@ static void draw_bottom(void) {
                             }
                         }
                         ln[len] = 0;
-                        if (gy2 + S(16) >= gloss_top && gy2 < gy1)
+                        if (gy2 >= gloss_top && gy2 < gy1)
                             text(c, &F_REG, ln, gx0 + S(14), gy2, S(15), C_BODY, gx1-gx0-S(28), 0);
                         gy2 += S(20);
                         p += len;
@@ -1277,7 +1278,7 @@ static void draw_bottom(void) {
                         while (*p == ' ') p++;
                         if (gy2 > gy1 + S(400)) { p = ""; break; }
                     }
-                } else if (ow->n_matches == 0 && gy2 + S(16) >= gloss_top && gy2 < gy1) {
+                } else if (ow->n_matches == 0 && gy2 >= gloss_top && gy2 < gy1) {
                     text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
                 }
             } else {
