@@ -1583,6 +1583,7 @@ static int menu_key(int code) {
         case BTN_DPAD_LEFT: case KEY_LEFT: return BM_LEFT;
         case BTN_DPAD_RIGHT: case KEY_RIGHT: return BM_RIGHT;
         case BTN_THUMBL: case KEY_F2: case KEY_ESC: return BM_MENU;
+        case BTN_THUMBR: return BM_OCR;    // (R3: OCR lookup; in the game loop below it opens the menu on the OCR page)
         default: return -1;
     }
 }
@@ -1634,7 +1635,7 @@ static int mh_hotkey(void*, int i, const char** keys, const char** what) {
     static const char* const k[][2] = {
         {"F / L3 / HOME", "This menu"}, {"F + R", "Save state (slot 1)"}, {"F + L", "Load state (slot 1)"},
         {"R2", "Fast-forward (held)"}, {"F + X", "Fast-forward on / off"}, {"F + L2", "Screenshot"},
-        {"F + SELECT", "Swap the screens"}, {"F + START", nullptr}, {"VOL + / -", "Volume"}, {"F + VOL + / -", "Brightness"}};
+        {"F + SELECT", "Swap the screens"}, {"F + START", nullptr}, {"VOL + / -", "Volume"}, {"F + VOL + / -", "Brightness"}, {"R3", "OCR lookup"}};
     if (i < 0 || i >= (int)(sizeof k / sizeof k[0])) return 0;
     *keys = k[i][0];
     *what = k[i][1] ? k[i][1] : g_quit_saves ? "Save your spot and quit" : "Quit";
@@ -2522,6 +2523,8 @@ int run_kms(Emu& emu, const Config& cfg) {
     uint32_t keys = 0;
     bool ff_held = false;  // fast-forward from R2 held down (off again when it's let go)
     bool hot = false, menu_down = false;
+    bool ocr_down = false;  // R3 held (it opens OCR on release, like the menu button; BANANADS_OCR_BUTTON=off/0/-1 disables)
+    auto ocr_button_on = [] { const char* e = getenv("BANANADS_OCR_BUTTON"); return !(e && (!strcmp(e, "off") || !strcmp(e, "0") || !strcmp(e, "-1"))); };
     bool hot_used = false;      // a button went down while F was held (F + something, not F alone)
     bool home_down = false, home_used = false;  // HOME held, and a key (a volume key: a modifier) pressed meanwhile
     uint32_t stick_keys = 0;    // the d-pad directions the left stick holds
@@ -2707,6 +2710,13 @@ int run_kms(Emu& emu, const Config& cfg) {
                         continue;
                     }
                     if (hot && x.value && !is_hotkey(x.code)) hot_used = true;  // F + something: not F alone
+                    if (x.code == BTN_THUMBR) {  // R3: OCR lookup (unused by games: the DS has no stick buttons)
+                        if (ocr_button_on()) {
+                            if (x.value) ocr_down = true;
+                            else if (ocr_down) { ocr_down = false; if (menu_on) open_menu(5); }
+                        } else ocr_down = false;
+                        continue;
+                    }
                     if (menu_on && is_menu_button(x.code)) {  // (opens on release: nothing of it reaches the game)
                         if (x.value) menu_down = true;
                         else if (menu_down) {
