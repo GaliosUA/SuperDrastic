@@ -12,6 +12,8 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
+option(BANANADS_OCR "OCR lookup (Safir VOCR + dictionary + AnkiConnect send)" OFF)
+set(BANANADS_SAFIR_DIR "" CACHE PATH "Safir sources (required with BANANADS_OCR)")
 option(BANANADS_SDL "SDL2 frontend (a desktop window, for development)" ON)
 option(BANANADS_ALSA "ALSA audio out and microphone in (the handheld path)" ON)
 option(BANANADS_LAN "Local wireless between two handhelds over the network (needs libenet)" OFF)
@@ -279,6 +281,23 @@ if(DRM_FOUND AND BANANADS_KMS)
     target_compile_definitions(rcheevos PUBLIC RC_DISABLE_LUA RC_CLIENT_SUPPORTS_HASH)
     set_target_properties(rcheevos PROPERTIES C_VISIBILITY_PRESET hidden)
     target_sources(bananads PRIVATE src/ra.c)
+    if(BANANADS_OCR)
+        if(NOT BANANADS_SAFIR_DIR)
+            message(FATAL_ERROR "BANANADS_OCR needs BANANADS_SAFIR_DIR (the safir sources)")
+        endif()
+        target_sources(bananads PRIVATE src/ocr_lookup.c src/anki_net.c
+            ${BANANADS_SAFIR_DIR}/core/safir_ledger.c ${BANANADS_SAFIR_DIR}/core/ocr/safir_ocr_vocr.c
+            ${BANANADS_SAFIR_DIR}/core/dict/safir_deinflect.c ${BANANADS_SAFIR_DIR}/core/dict/safir_dict.c ${BANANADS_SAFIR_DIR}/core/dict/safir_inflate.c
+            ${BANANADS_SAFIR_DIR}/core/layout/safir_text.c ${BANANADS_SAFIR_DIR}/core/crop/safir_crop.c
+            ${BANANADS_SAFIR_DIR}/core/crop/safir_jpeg_crop.c ${BANANADS_SAFIR_DIR}/core/crop/safir_prescan.c
+            ${BANANADS_SAFIR_DIR}/core/anki/safir_anki.c
+            ${BANANADS_SAFIR_DIR}/libs/vocr/vocr.c ${BANANADS_SAFIR_DIR}/libs/vocr/vocr_lines.c
+            ${BANANADS_SAFIR_DIR}/libs/vocr/vocr_textspot6.c ${BANANADS_SAFIR_DIR}/libs/vocr/vocr_lines_rows.c
+            ${BANANADS_SAFIR_DIR}/libs/picojpeg/picojpeg.c)
+        target_include_directories(bananads PRIVATE ${BANANADS_SAFIR_DIR}/include ${BANANADS_SAFIR_DIR}/libs/vocr
+            ${BANANADS_SAFIR_DIR}/libs/picojpeg ${BANANADS_SAFIR_DIR}/core/ocr)
+        target_compile_definitions(bananads PRIVATE BANANADS_OCR=1)
+    endif()
     # the universal companion's producer (src/companion.cpp; bcomp.c from ~/banana-emu/common, the spec's owner's)
     target_sources(bananads PRIVATE src/companion.cpp src/third_party/bcomp/bcomp.c)
     # the companion overlay's presenter (src/compoverlay.cpp; bovl.c from common, COMPANION-SPEC section 10)
