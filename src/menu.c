@@ -1623,6 +1623,32 @@ static void adjust(int d) {                     /* left/right on a Quick setting
     else if (id == ROW_BRI) { if (bri_set(bri + d * 5)) { play(SND_MOVE); dirty_bot = 1; } }
 }
 static void adjust_main_bri(int d) { if (bri_set(bri + d * 5)) { play(SND_MOVE); dirty_bot = 1; } }
+#ifdef DSFLIP_OCR
+static int ocr_word_vertical(int sel, int dir) {
+    if (sel < 0 || sel >= ocr_flat_n || sel >= R_OCR_WORD_N) return sel;
+    rect cur = R_OCR_WORD[sel];
+    int cx = (cur.x0 + cur.x1) / 2, cy = (cur.y0 + cur.y1) / 2;
+    int target_dy = 0; int found = 0;
+    for (int i = 0; i < ocr_flat_n && i < R_OCR_WORD_N; i++) {
+        if (i == sel) continue;
+        rect r = R_OCR_WORD[i]; int ry = (r.y0 + r.y1) / 2;
+        int dy = ry - cy; if (dir < 0 ? dy >= -2 : dy <= 2) continue;
+        int ady = dy < 0 ? -dy : dy;
+        if (!found || ady < target_dy) { target_dy = ady; found = 1; }
+    }
+    if (!found) return sel;
+    int best = sel, best_dx = 0x7fffffff;
+    for (int i = 0; i < ocr_flat_n && i < R_OCR_WORD_N; i++) {
+        if (i == sel) continue;
+        rect r = R_OCR_WORD[i]; int ry = (r.y0 + r.y1) / 2;
+        int dy = ry - cy; if (dir < 0 ? dy >= -2 : dy <= 2) continue;
+        int ady = dy < 0 ? -dy : dy; if (ady != target_dy) continue;
+        int rx = (r.x0 + r.x1) / 2; int dx = rx - cx; if (dx < 0) dx = -dx;
+        if (dx < best_dx) { best_dx = dx; best = i; }
+    }
+    return best;
+}
+#endif
 static void nav(int dx, int dy) {
     int moved = 0;
     if (scr == SC_MAIN) {
@@ -1651,15 +1677,9 @@ static void nav(int dx, int dy) {
             if (n >= ocr_flat_n) n = ocr_flat_n - 1;
             if (n != ocr_sel) { ocr_sel = n; ocr_match_sel = 0; ocr_scroll = 0; ocr_anki_msg[0] = 0; moved = 1; }
         }
-        if (dy) {
-            if (ocr_show_gloss) { ocr_scroll += dy * 30; if (ocr_scroll < 0) ocr_scroll = 0; moved = 1; }
-            else if (ocr_flat_n > 0) {
-                /* move selection by row-ish step when gloss hidden */
-                int n = ocr_sel + dy;
-                if (n < 0) n = 0;
-                if (n >= ocr_flat_n) n = ocr_flat_n - 1;
-                if (n != ocr_sel) { ocr_sel = n; ocr_match_sel = 0; ocr_scroll = 0; ocr_anki_msg[0] = 0; moved = 1; }
-            }
+        if (dy && ocr_flat_n > 0) {
+            int n = ocr_word_vertical(ocr_sel, dy);
+            if (n != ocr_sel) { ocr_sel = n; ocr_match_sel = 0; ocr_scroll = 0; ocr_anki_msg[0] = 0; moved = 1; }
         }
     }
     if (moved) { play(SND_MOVE); dirty_bot = 1; }
