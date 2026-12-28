@@ -66,7 +66,7 @@ typedef struct {
 
 void bmenu_init(const bmenu_host* host);  // once, before the first bmenu_run
 // open the menu and run it until it closes: start 0 the main page, 1 Save, 2 Load, 3 Quick settings, 4 the quit
-// question; returns 0 if it couldn't open (no fonts, no panel buffers)
+// question, 5 the OCR lookup; returns 0 if it couldn't open (no fonts, no panel buffers)
 int bmenu_run(int start);
 void bmenu_session_start(void);  // the game started: "this session" counts from here
 // a pop-up over the game's top screen (an achievement unlocked...): the frontend calls this with each finished top
