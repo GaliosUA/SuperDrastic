@@ -1282,7 +1282,7 @@ static void draw_bottom(void) {
                     text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
                 }
             } else {
-                text(c, &F_REG, "D-pad left/right: word. L/R: match. Y: Send to Anki.", gx0 + S(10), gy, S(15), C_GREY, gx1-gx0-S(20), 0);
+                text(c, &F_REG, "D-pad/stick: word. L/R: match.", gx0 + S(10), gy, S(15), C_GREY, gx1-gx0-S(20), 0);
             }
         }
     }
@@ -1291,7 +1291,7 @@ static void draw_bottom(void) {
     const char *bl = s == SC_MAIN ? "Resume" : "Back", *al = "Select", *mid = "";
     if (s == SC_SAVE) al = "Save"; else if (s == SC_LOAD) al = "Load";
     else if (s == SC_SET) al = (rows[sel_set] == ROW_MIC || rows[sel_set] == ROW_OCR) ? "Open" : "OK";
-    else if (s == SC_OCR) { al = "Show gloss"; mid = "L/R match  Y send"; }
+    else if (s == SC_OCR) { al = "Show gloss"; }
     else if (s == SC_MIC) al = "Blow for 3 s";
     else if (s == SC_KEYS) al = "OK";
     if (s == SC_MAIN) mid = "D-pad or tap";
@@ -1307,7 +1307,11 @@ static void draw_bottom(void) {
     else {
         if (s == SC_MAIN) R_KEYS = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "X", "Hotkeys", C_GREY, C_LIGHT, C_PILLBG);
 #ifdef DSFLIP_OCR
-        if (s == SC_OCR && ocr_flat_n > 0) R_UNDO = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "Y", "Send to Anki", C_GREY, C_LIGHT, C_PILLBG);
+        if (s == SC_OCR && ocr_flat_n > 0) {
+            R_UNDO = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "Y", "Send to Anki", C_GREY, C_LIGHT, C_PILLBG);
+            int hx = R_FOOT_L.x1 + S(12), hw = R_UNDO.x0 - hx - S(8);
+            if (hw > S(30)) text(c, &F_REG, "L/R: match", hx, fy + S(11), S(15), C_GREY, hw, 0);
+        }
 #endif
         if (*mid) text(c, &F_REG, mid, s == SC_MAIN ? (R_FOOT_L.x1 + R_KEYS.x0) / 2.0f : c->w / 2.0f, fy + S(11), S(15), C_GREY, 0, 1);
     }
@@ -1370,6 +1374,17 @@ static const char *ocr_dict_name(void) {
     if (strcmp(d, "kotonohate_jp") == 0) return "kotonohate_jp.bin";
     if (strcmp(d, "kotonohate_en") == 0) return "kotonohate_en.bin";
     return "kotonohate_en.bin";
+}
+static const char *ocr_dict_label(void) {
+    const char *n = ocr_dict_name();
+    if (!strcmp(n, "kotonohate_en.bin")) return "Kotonohate EN";
+    if (!strcmp(n, "kotonohate_jp.bin")) return "Kotonohate JP";
+    return "JMdict";
+}
+static const char *ocr_dict_lang(void) { return !strcmp(ocr_dict_name(), "kotonohate_jp.bin") ? "ja" : "en"; }
+static int ocr_file_at(const char *dir, const char *name) {
+    char path[560]; snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb"); if (f) { fclose(f); return 1; } return 0;
 }
 
 #ifdef DSFLIP_OCR
@@ -1494,6 +1509,8 @@ static void ocr_anki_send_selected(void) {
     f.misc_info = NULL;
     f.audio_filename = NULL;
     f.pos_mask = m->pos_mask;
+    f.dict_name = ocr_dict_label();
+    f.dict_lang = ocr_dict_lang();
 
     if (safir_anki_add_note_kiku_request2(&s, &f, req, sizeof(req), true) == 0) {
         snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: card too long"); return;
@@ -1612,15 +1629,22 @@ static void ocr_open(void) {
         static int inited_ocr = 0, init_ok = 0;
         if (!inited_ocr) {
             inited_ocr = 1;
-            const char *base = getenv("DSFLIP_OCR_DIR");
-            if (!base || !*base) base = getenv("BANANAFRONT_OCR_DIR");
-            if (!base || !*base) base = "/data/banana/ocr";
-            { char test[560]; snprintf(test,sizeof(test),"%s/VOCR6.2_N_w8g2.vocr", base); FILE *tf=fopen(test,"rb"); if(tf) fclose(tf); else base="/usr/share/superdrastic/ocr"; }
+            const char *cands[3];
+            cands[0] = getenv("DSFLIP_OCR_DIR");
+            if (!cands[0] || !cands[0][0]) cands[0] = getenv("BANANAFRONT_OCR_DIR");
+            cands[1] = "/data/banana/ocr";
+            cands[2] = "/usr/share/superdrastic/ocr";
+            const char *base = NULL;
+            for (int i = 0; i < 3 && !base; i++)
+                if (cands[i] && cands[i][0] && ocr_file_at(cands[i], "VOCR6.2_N_w8g2.vocr") && ocr_file_at(cands[i], ocr_dict_name())) base = cands[i];
+            for (int i = 0; i < 3 && !base; i++)
+                if (cands[i] && cands[i][0] && ocr_file_at(cands[i], "VOCR6.2_N_w8g2.vocr")) base = cands[i];
+            if (!base) base = cands[0] && cands[0][0] ? cands[0] : cands[1];
             char mp[512], sp[512], dp[512];
             snprintf(mp, sizeof(mp), "%s/VOCR6.2_N_w8g2.vocr", base);
             snprintf(sp, sizeof(sp), "%s/textspot8_t64n8c16_w8.vtsp", base);
             snprintf(dp, sizeof(dp), "%s/%s", base, ocr_dict_name());
-            FILE *df = fopen(dp, "rb"); if (df) fclose(df); else snprintf(dp, sizeof(dp), "%s/dict.bin", base);
+            if (!ocr_file_at(base, ocr_dict_name())) dp[0] = 0;   /* never a different dictionary than the one selected */
             init_ok = (ocr_lookup_init(mp, sp, dp) == 0);
             if (!init_ok) snprintf(ocr_msg, sizeof(ocr_msg), "OCR init failed: %.60s", ocr_lookup_last_error());
         }
