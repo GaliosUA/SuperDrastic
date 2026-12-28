@@ -1403,6 +1403,17 @@ static void ocr_sentence_html(const char *line, int char_start, int char_count, 
     out[cap-1] = 0;
 }
 
+static int ocr_anki_post(const char *host, uint16_t port, const char *json, const char **body, size_t *body_len,
+                         char *resp, size_t resp_cap, int timeout_ms) {
+    *body = ""; *body_len = 0;
+    char req[65536];
+    size_t n = safir_anki_http_post(host, port, json, req, sizeof(req));
+    if (n == 0) return 0;
+    int got = anki_net_post(host, port, req, n, resp, resp_cap, timeout_ms);
+    if (got <= 0) return 0;
+    return safir_anki_http_status(resp, (size_t)got, body, body_len);
+}
+
 static void ocr_anki_send_selected(void) {
     ocr_anki_msg[0] = 0;
     if (ocr_sel < 0 || ocr_sel >= ocr_flat_n) { snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "No word selected"); return; }
@@ -1415,20 +1426,20 @@ static void ocr_anki_send_selected(void) {
     const char *server = getenv("DSFLIP_ANKI_SERVER");
     if (!server || !server[0]) server = getenv("BANANAFRONT_ANKI_SERVER");
     if (!server || !server[0]) server = "192.168.1.104:8765";
-    char host[128] = "192.168.1.104"; int port = 8765;
+    char host[128] = "192.168.1.104"; uint16_t port = 8765;
     {
-        const char *s = server;
-        if (strncmp(s, "http://", 7) == 0) s += 7;
-        else if (strncmp(s, "https://", 8) == 0) s += 8;
-        const char *colon = strrchr(s, ':');
-        const char *slash = strchr(s, '/');
+        const char *sv = server;
+        if (strncmp(sv, "http://", 7) == 0) sv += 7;
+        else if (strncmp(sv, "https://", 8) == 0) sv += 8;
+        const char *colon = strrchr(sv, ':');
+        const char *slash = strchr(sv, '/');
         if (colon && (!slash || colon < slash)) {
-            size_t hn = (size_t)(colon - s); if (hn >= sizeof(host)) hn = sizeof(host)-1;
-            memcpy(host, s, hn); host[hn] = 0;
-            port = atoi(colon + 1); if (port <= 0) port = 8765;
+            size_t hn = (size_t)(colon - sv); if (hn >= sizeof(host)) hn = sizeof(host)-1;
+            memcpy(host, sv, hn); host[hn] = 0;
+            int pv = atoi(colon + 1); if (pv > 0 && pv <= 65535) port = (uint16_t)pv;
         } else {
-            size_t hn = slash ? (size_t)(slash - s) : strlen(s); if (hn >= sizeof(host)) hn = sizeof(host)-1;
-            memcpy(host, s, hn); host[hn] = 0;
+            size_t hn = slash ? (size_t)(slash - sv) : strlen(sv); if (hn >= sizeof(host)) hn = sizeof(host)-1;
+            memcpy(host, sv, hn); host[hn] = 0;
         }
     }
 
@@ -1438,49 +1449,154 @@ static void ocr_anki_send_selected(void) {
     if (!model || !*model) model = "Kiku";
     const char *key = getenv("DSFLIP_ANKI_KEY"); if (!key) key = getenv("BANANAFRONT_ANKI_KEY"); if (!key) key = "";
 
-    char gloss_html[1024];
-    safir_anki_gloss_to_html(m->gloss, (unsigned)m->pos_mask, gloss_html, sizeof(gloss_html));
+    SafirAnkiSettings s; safir_anki_settings_default(&s);
+    snprintf(s.host, sizeof(s.host), "%s", host);
+    snprintf(s.deck, sizeof(s.deck), "%s", deck);
+    snprintf(s.model, sizeof(s.model), "%s", model);
+    snprintf(s.key, sizeof(s.key), "%s", key);
+    s.audio = 1;
+    s.check_duplicates = 1;
 
-    char sentence[512];
+    static char resp[262144];
+    static char req[65536];
+    const char *body = NULL; size_t blen = 0;
+    int st = 0;
+
+    if (s.check_duplicates) {
+        size_t cn = safir_anki_can_add_request(&s, "Expression", m->headword[0] ? m->headword : w->word, req, sizeof(req));
+        if (cn) {
+            st = ocr_anki_post(host, port, req, &body, &blen, resp, sizeof(resp), 3000);
+            int can = safir_anki_parse_can_add(st, body, blen);
+            if (can == 0) {
+                snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: %s already exists", m->headword[0] ? m->headword : w->word);
+                return;
+            }
+        }
+    }
+
+    char sentence[1024]; sentence[0] = 0;
     ocr_sentence_html(ol->text, w->start, w->count, sentence, sizeof(sentence));
+    char pitch_pos[128]; char pitch_cat[64]; pitch_pos[0] = 0; pitch_cat[0] = 0;
+    safir_anki_pitch_fields(m->pitch_mask, m->reading[0] ? m->reading : m->headword, pitch_pos, sizeof(pitch_pos), pitch_cat, sizeof(pitch_cat));
+    char freq[32]; freq[0] = 0;
+    if (m->freq > 0) snprintf(freq, sizeof(freq), "%u", (unsigned)m->freq);
 
-    char freqbuf[16]; freqbuf[0] = 0;
-    if (m->freq > 0) snprintf(freqbuf, sizeof(freqbuf), "%u", (unsigned)m->freq);
+    SafirAnkiKikuFields f;
+    memset(&f, 0, sizeof(f));
+    f.expression = m->headword[0] ? m->headword : w->word;
+    f.reading = m->reading;
+    f.definition = m->gloss;
+    f.sentence_html = sentence[0] ? sentence : NULL;
+    f.pitch_position = pitch_pos[0] ? pitch_pos : NULL;
+    f.pitch_categories = pitch_cat[0] ? pitch_cat : NULL;
+    f.frequency = freq[0] ? freq : NULL;
+    f.freq_sort = freq[0] ? freq : NULL;
+    f.misc_info = NULL;
+    f.audio_filename = NULL;
+    f.pos_mask = m->pos_mask;
 
-    SafirAnkiNote note = {0};
-    note.deck = deck; note.model = model; note.key = key;
-    note.fields.expression = m->headword[0] ? m->headword : w->word;
-    note.fields.reading = m->reading;
-    note.fields.definition = gloss_html;
-    note.fields.sentence = sentence;
-    char poscats[160], pitchpos[32], pitchcats[64];
-    if (m->pitch_mask) {
-        safir_anki_pitch_fields(m->pitch_mask, poscats, sizeof(poscats), pitchpos, sizeof(pitchpos), pitchcats, sizeof(pitchcats));
-        note.fields.pitch_position = pitchpos;
-        note.fields.pitch_categories = pitchcats;
+    if (safir_anki_add_note_kiku_request2(&s, &f, req, sizeof(req), true) == 0) {
+        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: card too long"); return;
     }
-    note.fields.frequency = freqbuf;
-    note.fields.freq_sort = freqbuf;
-    note.allow_dup = false;
-    note.check_dup = true;
+    st = ocr_anki_post(host, port, req, &body, &blen, resp, sizeof(resp), 6000);
+    char note_id[32] = {0};
+    safir_anki_parse_note_id(st, body, blen, note_id, sizeof(note_id));
+    char msg[160]; safir_anki_reply_message(st, body, blen, msg, sizeof(msg));
+    if (strstr(msg, "Unsupported action") != NULL) {
+        if (safir_anki_add_note_kiku_request2(&s, &f, req, sizeof(req), false) != 0) {
+            st = ocr_anki_post(host, port, req, &body, &blen, resp, sizeof(resp), 6000);
+            note_id[0] = 0; safir_anki_parse_note_id(st, body, blen, note_id, sizeof(note_id));
+            safir_anki_reply_message(st, body, blen, msg, sizeof(msg));
+        }
+    }
 
-    char err[512] = {0};
-    SafirAnkiResult res = {0};
-    int rc = safir_anki_send(&anki_net_posix, &note, SAFIR_ANKI_DEFAULT_DUP_SCOPE, &res, err, sizeof(err));
-    if (rc == SAFIR_ANKI_DUPLICATE) {
-        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: duplicate (already exists)");
+    if (strstr(msg, "Added") != NULL && s.audio && note_id[0]) {
+        char term[128]; char reading[128];
+        snprintf(term, sizeof(term), "%s", f.expression ? f.expression : "");
+        snprintf(reading, sizeof(reading), "%s", f.reading ? f.reading : "");
+        char areq[1024];
+        size_t rn = safir_anki_localaudio_request(host, port, term, reading, s.key, areq, sizeof(areq));
+        char audio_name[96] = {0};
+        if (rn) {
+            int got = anki_net_post(host, port, areq, rn, resp, sizeof(resp), 4000);
+            const char *abody = NULL; size_t ablen = 0; int ast = 0;
+            if (got > 0) ast = safir_anki_http_status(resp, (size_t)got, &abody, &ablen);
+            char url[1024]; url[0] = 0;
+            if (safir_anki_parse_first_audio_url(ast, abody, ablen, url, sizeof(url))) {
+                char aurl[1024]; aurl[0] = 0;
+                if (safir_anki_rewrite_audio_url(url, host, port, aurl, sizeof(aurl))) {
+                    const char *path = strstr(aurl, "://");
+                    path = path ? strchr(path + 3, '/') : NULL;
+                    if (path) {
+                        int rw = snprintf(areq, sizeof(areq), "GET %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\n\r\n", path, host, (unsigned)port);
+                        if (rw > 0 && (size_t)rw < sizeof(areq)) {
+                            size_t acap = 256 * 1024;
+                            char *abuf = (char *)malloc(acap);
+                            if (abuf) {
+                                int got2 = anki_net_post(host, port, areq, (size_t)rw, abuf, acap, 6000);
+                                const char *afile = NULL; size_t alen = 0; int ast2 = 0;
+                                if (got2 > 0) ast2 = safir_anki_http_status(abuf, (size_t)got2, &afile, &alen);
+                                if (ast2 == 200 && afile && alen > 0 && alen < acap) {
+                                    const char *ext = "mp3";
+                                    const char *dot = strrchr(path, '.');
+                                    if (dot) {
+                                        if (strncmp(dot, ".aac", 4)==0) ext="aac";
+                                        else if (strncmp(dot, ".m4a", 4)==0) ext="m4a";
+                                        else if (strncmp(dot, ".ogg", 4)==0||strncmp(dot, ".oga", 4)==0||strncmp(dot, ".opus",5)==0) ext="ogg";
+                                        else if (strncmp(dot, ".flac",5)==0) ext="flac";
+                                        else if (strncmp(dot, ".wav",4)==0) ext="wav";
+                                    }
+                                    uint32_t h = 2166136261u;
+                                    for (const unsigned char *pp=(const unsigned char*)term; *pp; pp++) h = (h ^ *pp) * 16777619u;
+                                    for (const unsigned char *pp=(const unsigned char*)reading; *pp; pp++) h = (h ^ *pp) * 16777619u;
+                                    char fname[64]; snprintf(fname, sizeof(fname), "safir_%08x.%s", h, ext);
+                                    size_t b64cap = ((alen + 2) / 3) * 4 + 1;
+                                    char *b64 = (char *)malloc(b64cap);
+                                    if (b64 && safir_anki_base64((const uint8_t *)afile, alen, b64, b64cap) > 0) {
+                                        char *sreq = (char *)malloc(b64cap + 1024);
+                                        if (sreq) {
+                                            size_t sn = safir_anki_store_media_request(&s, fname, b64, strlen(b64), sreq + 512, b64cap + 512);
+                                            int hlen = 0;
+                                            if (sn) hlen = snprintf(sreq, 512,
+                                                "POST / HTTP/1.1\r\nHost: %s:%u\r\nContent-Type: application/json\r\n"
+                                                "Content-Length: %zu\r\nConnection: close\r\n\r\n", host, (unsigned)port, sn);
+                                            if (sn && hlen > 0 && hlen < 512) {
+                                                memmove(sreq + hlen, sreq + 512, sn);
+                                                int got3 = anki_net_post(host, port, sreq, (size_t)hlen + sn, resp, sizeof(resp), 8000);
+                                                const char *rbody=NULL; size_t rblen=0; int rst=0;
+                                                if (got3 > 0) rst = safir_anki_http_status(resp, (size_t)got3, &rbody, &rblen);
+                                                char audio_stored[96] = {0};
+                                                if (!safir_anki_parse_result_string(rst, rbody, rblen, audio_stored, sizeof(audio_stored)))
+                                                    audio_stored[0] = 0;
+                                                if (audio_stored[0]) snprintf(audio_name, sizeof(audio_name), "%s", audio_stored);
+                                                else snprintf(audio_name, sizeof(audio_name), "%s", fname);
+                                            }
+                                            free(sreq);
+                                        }
+                                    }
+                                    free(b64);
+                                }
+                                free(abuf);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (audio_name[0]) {
+            char snd[160]; snprintf(snd, sizeof(snd), "[sound:%s]", audio_name);
+            size_t un = safir_anki_update_note_field_request(&s, note_id, "ExpressionAudio", snd, req, sizeof(req));
+            if (un) {
+                (void)ocr_anki_post(host, port, req, &body, &blen, resp, sizeof(resp), 6000);
+            }
+            snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: added (+audio)");
+        } else {
+            snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: added (no audio)");
+        }
         return;
     }
-    if (rc == SAFIR_ANKI_CANT_CONNECT) {
-        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: can't connect to %s:%d", host, port);
-        return;
-    }
-    if (rc != SAFIR_ANKI_OK) {
-        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: %.70s", err[0] ? err : "send failed");
-        return;
-    }
-    if (res.note_id != 0) snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: card created (%lld)", (long long)res.note_id);
-    else snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: card created");
+
+    snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "%s", msg[0] ? msg : "Anki: no response");
 }
 #endif
 
