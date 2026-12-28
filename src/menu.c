@@ -653,6 +653,10 @@ static int enabled = -1, inited, open_, scr, sel_main, sel_slot, sel_set, dirty_
 
 /* OCR lookup (Tier 1) */
 #include "ocr_lookup.h"
+#ifdef DSFLIP_OCR
+#include "anki_net.h"
+#include "safir_anki.h"
+#endif
 static OcrResult ocr_res;
 static int ocr_have, ocr_scroll, ocr_busy;
 static char ocr_msg[96];
@@ -661,6 +665,8 @@ static int ocr_show_gloss;
 static int ocr_flat_n;
 static uint8_t ocr_flat_line[64];
 static uint8_t ocr_flat_word[64];
+static int ocr_match_sel;
+static char ocr_anki_msg[96];
 static void ocr_open(void);
 
 #define MAIN_BRI 6                                /* sel_main: the main page's Brightness row, under the tiles */
@@ -1222,23 +1228,27 @@ static void draw_bottom(void) {
 
             if (ocr_show_gloss && ocr_sel >= 0 && ocr_sel < ocr_flat_n) {
                 OcrWord *ow = &ocr_res.lines[ocr_flat_line[ocr_sel]].words[ocr_flat_word[ocr_sel]];
+                int mi = ocr_match_sel; if (mi < 0) mi = 0; if (mi >= ow->n_matches) mi = ow->n_matches - 1;
+                OcrMatch *m = ow->n_matches > 0 ? &ow->matches[mi] : NULL;
                 int gy2 = gloss_top - ocr_scroll;
-                /* selected word title */
                 char title[320];
-                if (ow->matches[0].reading[0] && strcmp(ow->word, ow->matches[0].reading) != 0)
-                    snprintf(title, sizeof(title), "%s  [%s]", ow->word, ow->matches[0].reading);
+                const char *rd = (m && m->reading[0]) ? m->reading : (ow->matches[0].reading[0] ? ow->matches[0].reading : "");
+                if (rd[0] && strcmp(ow->word, rd) != 0)
+                    snprintf(title, sizeof(title), "%s  [%s]", ow->word, rd);
                 else
                     snprintf(title, sizeof(title), "%s", ow->word);
                 if (gy2 + S(20) >= gloss_top && gy2 < gy1)
                     text(c, &F_MED, title, gx0 + S(10), gy2, S(20), C_LIGHT, gx1-gx0-S(20), 0);
+                if (ow->n_matches > 1) {
+                    char mind[32]; snprintf(mind, sizeof(mind), "%d/%d", mi + 1, ow->n_matches);
+                    text(c, &F_REG, mind, gx1 - S(34), gy2 + S(2), S(13), C_GREY, S(30), 2);
+                }
                 gy2 += S(28);
-                for (int mi = 0; mi < ow->n_matches; mi++) {
-                    OcrMatch *m = &ow->matches[mi];
-                    if (mi > 0 && m->reading[0] && strcmp(ow->word, m->reading) != 0) {
-                        if (gy2 + S(16) >= gloss_top && gy2 < gy1)
-                            text(c, &F_REG, m->reading, gx0 + S(12), gy2, S(14), C_CYAN, gx1-gx0-S(24), 0);
-                        gy2 += S(20);
-                    }
+                if (ocr_anki_msg[0]) {
+                    text(c, &F_REG, ocr_anki_msg, gx0 + S(12), gy2, S(13), C_CYAN, gx1-gx0-S(24), 0);
+                    gy2 += S(20);
+                }
+                if (m) {
                     const char *p = m->gloss;
                     char ln[256];
                     int maxw = gx1 - gx0 - S(28);
@@ -1267,12 +1277,11 @@ static void draw_bottom(void) {
                         while (*p == ' ') p++;
                         if (gy2 > gy1 + S(400)) { p = ""; break; }
                     }
-                    gy2 += S(6);
-                }
-                if (ow->n_matches == 0 && gy2 + S(16) >= gloss_top && gy2 < gy1)
+                } else if (ow->n_matches == 0 && gy2 + S(16) >= gloss_top && gy2 < gy1) {
                     text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
+                }
             } else {
-                text(c, &F_REG, "Tap a word, or use D-pad left/right then A.", gx0 + S(10), gy, S(15), C_GREY, gx1-gx0-S(20), 0);
+                text(c, &F_REG, "D-pad left/right: word. L/R: match. Y: Send to Anki.", gx0 + S(10), gy, S(15), C_GREY, gx1-gx0-S(20), 0);
             }
         }
     }
@@ -1281,7 +1290,7 @@ static void draw_bottom(void) {
     const char *bl = s == SC_MAIN ? "Resume" : "Back", *al = "Select", *mid = "";
     if (s == SC_SAVE) al = "Save"; else if (s == SC_LOAD) al = "Load";
     else if (s == SC_SET) al = (rows[sel_set] == ROW_MIC || rows[sel_set] == ROW_OCR) ? "Open" : "OK";
-    else if (s == SC_OCR) al = "Show gloss";
+    else if (s == SC_OCR) { al = "Show gloss"; mid = "L/R match  Y send"; }
     else if (s == SC_MIC) al = "Blow for 3 s";
     else if (s == SC_KEYS) al = "OK";
     if (s == SC_MAIN) mid = "D-pad or tap";
@@ -1296,6 +1305,9 @@ static void draw_bottom(void) {
     if (s == SC_LOAD && undo_ok) R_UNDO = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "Y", "Undo last load", C_GREY, C_LIGHT, C_PILLBG);
     else {
         if (s == SC_MAIN) R_KEYS = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "X", "Hotkeys", C_GREY, C_LIGHT, C_PILLBG);
+#ifdef DSFLIP_OCR
+        if (s == SC_OCR && ocr_flat_n > 0) R_UNDO = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "Y", "Send to Anki", C_GREY, C_LIGHT, C_PILLBG);
+#endif
         if (*mid) text(c, &F_REG, mid, s == SC_MAIN ? (R_FOOT_L.x1 + R_KEYS.x0) / 2.0f : c->w / 2.0f, fy + S(11), S(15), C_GREY, 0, 1);
     }
     if (scr == SC_OVERWRITE) {
@@ -1349,9 +1361,132 @@ static void do_load(int n) {
     } else { if (n >= 0) { undo_ok = 1; last_slot = n; } else undo_ok = 0; }
     play(SND_SELECT); close_menu();
 }
+static const char *ocr_dict_name(void) {
+    const char *d = getenv("DSFLIP_OCR_DICT");
+    if (!d || !d[0]) d = getenv("BANANAFRONT_OCR_DICT");
+    if (!d || !d[0]) return "kotonohate_en.bin";
+    if (strcmp(d, "jmdict") == 0) return "dict.bin";
+    if (strcmp(d, "kotonohate_jp") == 0) return "kotonohate_jp.bin";
+    if (strcmp(d, "kotonohate_en") == 0) return "kotonohate_en.bin";
+    return "kotonohate_en.bin";
+}
+
+#ifdef DSFLIP_OCR
+static void ocr_sentence_html(const char *line, int char_start, int char_count, char *out, size_t cap) {
+    size_t o = 0; if (!cap) return; out[0] = 0;
+    if (!line) return;
+    int cp = 0; int bold = 0;
+    const unsigned char *p = (const unsigned char *)line;
+    while (*p && o + 8 < cap) {
+        if (cp == char_start && char_count > 0 && !bold) { o += snprintf(out+o, cap-o, "<b>"); bold = 1; }
+        if (bold && cp == char_start + char_count) { o += snprintf(out+o, cap-o, "</b>"); bold = 0; }
+        unsigned c = *p;
+        size_t n = 1;
+        if ((c & 0x80) == 0) n = 1;
+        else if ((c & 0xE0) == 0xC0) n = 2;
+        else if ((c & 0xF0) == 0xE0) n = 3;
+        else if ((c & 0xF8) == 0xF0) n = 4;
+        size_t avail = 0; while (avail < n && p[avail]) avail++; n = avail ? avail : 1;
+        if (n == 1) {
+            char ch = (char)*p;
+            if (ch == '&') o += snprintf(out+o, cap-o, "&amp;");
+            else if (ch == '<') o += snprintf(out+o, cap-o, "&lt;");
+            else if (ch == '>') o += snprintf(out+o, cap-o, "&gt;");
+            else if (o + 1 < cap) { out[o++] = ch; out[o] = 0; }
+        } else {
+            if (o + n < cap) { memcpy(out+o, p, n); o += n; out[o] = 0; }
+        }
+        p += n; cp++;
+    }
+    if (bold && o + 5 < cap) o += snprintf(out+o, cap-o, "</b>");
+    out[cap-1] = 0;
+}
+
+static void ocr_anki_send_selected(void) {
+    ocr_anki_msg[0] = 0;
+    if (ocr_sel < 0 || ocr_sel >= ocr_flat_n) { snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "No word selected"); return; }
+    OcrLine *ol = &ocr_res.lines[ocr_flat_line[ocr_sel]];
+    OcrWord *w = &ol->words[ocr_flat_word[ocr_sel]];
+    if (w->n_matches <= 0) { snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "No dictionary match"); return; }
+    int mi = ocr_match_sel; if (mi < 0) mi = 0; if (mi >= w->n_matches) mi = w->n_matches - 1;
+    OcrMatch *m = &w->matches[mi];
+
+    const char *server = getenv("DSFLIP_ANKI_SERVER");
+    if (!server || !server[0]) server = getenv("BANANAFRONT_ANKI_SERVER");
+    if (!server || !server[0]) server = "192.168.1.104:8765";
+    char host[128] = "192.168.1.104"; int port = 8765;
+    {
+        const char *s = server;
+        if (strncmp(s, "http://", 7) == 0) s += 7;
+        else if (strncmp(s, "https://", 8) == 0) s += 8;
+        const char *colon = strrchr(s, ':');
+        const char *slash = strchr(s, '/');
+        if (colon && (!slash || colon < slash)) {
+            size_t hn = (size_t)(colon - s); if (hn >= sizeof(host)) hn = sizeof(host)-1;
+            memcpy(host, s, hn); host[hn] = 0;
+            port = atoi(colon + 1); if (port <= 0) port = 8765;
+        } else {
+            size_t hn = slash ? (size_t)(slash - s) : strlen(s); if (hn >= sizeof(host)) hn = sizeof(host)-1;
+            memcpy(host, s, hn); host[hn] = 0;
+        }
+    }
+
+    const char *deck = getenv("DSFLIP_ANKI_DECK"); if (!deck || !*deck) deck = getenv("BANANAFRONT_ANKI_DECK");
+    if (!deck || !*deck) deck = "Mining";
+    const char *model = getenv("DSFLIP_ANKI_MODEL"); if (!model || !*model) model = getenv("BANANAFRONT_ANKI_MODEL");
+    if (!model || !*model) model = "Kiku";
+    const char *key = getenv("DSFLIP_ANKI_KEY"); if (!key) key = getenv("BANANAFRONT_ANKI_KEY"); if (!key) key = "";
+
+    char gloss_html[1024];
+    safir_anki_gloss_to_html(m->gloss, (unsigned)m->pos_mask, gloss_html, sizeof(gloss_html));
+
+    char sentence[512];
+    ocr_sentence_html(ol->text, w->start, w->count, sentence, sizeof(sentence));
+
+    char freqbuf[16]; freqbuf[0] = 0;
+    if (m->freq > 0) snprintf(freqbuf, sizeof(freqbuf), "%u", (unsigned)m->freq);
+
+    SafirAnkiNote note = {0};
+    note.deck = deck; note.model = model; note.key = key;
+    note.fields.expression = m->headword[0] ? m->headword : w->word;
+    note.fields.reading = m->reading;
+    note.fields.definition = gloss_html;
+    note.fields.sentence = sentence;
+    char poscats[160], pitchpos[32], pitchcats[64];
+    if (m->pitch_mask) {
+        safir_anki_pitch_fields(m->pitch_mask, poscats, sizeof(poscats), pitchpos, sizeof(pitchpos), pitchcats, sizeof(pitchcats));
+        note.fields.pitch_position = pitchpos;
+        note.fields.pitch_categories = pitchcats;
+    }
+    note.fields.frequency = freqbuf;
+    note.fields.freq_sort = freqbuf;
+    note.allow_dup = false;
+    note.check_dup = true;
+
+    char err[512] = {0};
+    SafirAnkiResult res = {0};
+    int rc = safir_anki_send(&anki_net_posix, &note, SAFIR_ANKI_DEFAULT_DUP_SCOPE, &res, err, sizeof(err));
+    if (rc == SAFIR_ANKI_DUPLICATE) {
+        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: duplicate (already exists)");
+        return;
+    }
+    if (rc == SAFIR_ANKI_CANT_CONNECT) {
+        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: can't connect to %s:%d", host, port);
+        return;
+    }
+    if (rc != SAFIR_ANKI_OK) {
+        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: %.70s", err[0] ? err : "send failed");
+        return;
+    }
+    if (res.note_id != 0) snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: card created (%lld)", (long long)res.note_id);
+    else snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: card created");
+}
+#endif
+
 static void ocr_open(void) {
     play(SND_SELECT);
     scr = SC_OCR; ocr_scroll = 0; ocr_busy = 1; ocr_have = 0; ocr_sel = -1; ocr_show_gloss = 0; ocr_flat_n = 0; R_OCR_WORD_N = 0;
+    ocr_match_sel = 0; ocr_anki_msg[0] = 0;
     snprintf(ocr_msg, sizeof(ocr_msg), "Reading screen...");
     dirty_bot = dirty_top = 1;
     memset(&ocr_res, 0, sizeof(ocr_res));
@@ -1365,9 +1500,8 @@ static void ocr_open(void) {
             char mp[512], sp[512], dp[512];
             snprintf(mp, sizeof(mp), "%s/VOCR6.2_N_w8g2.vocr", base);
             snprintf(sp, sizeof(sp), "%s/textspot8_t64n8c16_w8.vtsp", base);
-            snprintf(dp, sizeof(dp), "%s/kotonohate_en.bin", base);
-            FILE *f = fopen(dp, "rb");
-            if (f) fclose(f); else snprintf(dp, sizeof(dp), "%s/dict.bin", base);
+            snprintf(dp, sizeof(dp), "%s/%s", base, ocr_dict_name());
+            FILE *df = fopen(dp, "rb"); if (df) fclose(df); else snprintf(dp, sizeof(dp), "%s/dict.bin", base);
             init_ok = (ocr_lookup_init(mp, sp, dp) == 0);
             if (!init_ok) snprintf(ocr_msg, sizeof(ocr_msg), "OCR init failed: %.60s", ocr_lookup_last_error());
         }
@@ -1396,7 +1530,9 @@ static void ocr_open(void) {
                     }
                 }
                 ocr_sel = ocr_flat_n > 0 ? 0 : -1;
-                ocr_show_gloss = 0;
+                ocr_match_sel = 0;
+                ocr_show_gloss = (ocr_flat_n > 0);
+                ocr_scroll = 0;
                 if (!ocr_have) snprintf(ocr_msg, sizeof(ocr_msg), "%s", ocr_res.error[0] ? ocr_res.error : "No Japanese text found");
             } else {
                 snprintf(ocr_msg, sizeof(ocr_msg), "No screen image to read");
@@ -1512,7 +1648,7 @@ static void nav(int dx, int dy) {
             int n = ocr_sel + dx;
             if (n < 0) n = 0;
             if (n >= ocr_flat_n) n = ocr_flat_n - 1;
-            if (n != ocr_sel) { ocr_sel = n; ocr_scroll = 0; moved = 1; }
+            if (n != ocr_sel) { ocr_sel = n; ocr_match_sel = 0; ocr_scroll = 0; ocr_anki_msg[0] = 0; moved = 1; }
         }
         if (dy) {
             if (ocr_show_gloss) { ocr_scroll += dy * 30; if (ocr_scroll < 0) ocr_scroll = 0; moved = 1; }
@@ -1521,7 +1657,7 @@ static void nav(int dx, int dy) {
                 int n = ocr_sel + dy;
                 if (n < 0) n = 0;
                 if (n >= ocr_flat_n) n = ocr_flat_n - 1;
-                if (n != ocr_sel) { ocr_sel = n; ocr_scroll = 0; moved = 1; }
+                if (n != ocr_sel) { ocr_sel = n; ocr_match_sel = 0; ocr_scroll = 0; ocr_anki_msg[0] = 0; moved = 1; }
             }
         }
     }
@@ -1567,7 +1703,7 @@ static void tap(int px, int py) {               /* a touch-down on the bottom pa
         }
     } else if (scr == SC_OCR) {
         for (int i = 0; i < R_OCR_WORD_N && i < ocr_flat_n; i++) if (in_rect(R_OCR_WORD[i], px, py)) {
-            ocr_sel = i; ocr_show_gloss = 1; ocr_scroll = 0;
+            ocr_sel = i; ocr_match_sel = 0; ocr_anki_msg[0] = 0; ocr_show_gloss = 1; ocr_scroll = 0;
             play(SND_SELECT); dirty_bot = 1;
             return;
         }
@@ -1658,11 +1794,31 @@ static void handle_sdl(const uint8_t *e) {
         else if (b == b_a) activate();
         else if (b == b_b) back();
         else if (b == b_y && scr == SC_LOAD && undo_ok) do_load(-1);
+#ifdef DSFLIP_OCR
+        else if (b == b_y && scr == SC_OCR) {
+            snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Sending to Anki...");
+            dirty_bot = 1; redraw();
+            ocr_anki_send_selected();
+            dirty_bot = 1;
+        }
+#endif
         else if (b == b_x && scr == SC_QUIT) quit_nosave_ask();
         else if (b == b_x && scr == SC_MAIN) keys_open();
         else if (b == b_ocr && b_ocr >= 0) { ocr_open(); dirty_bot = 1; }
         else if (b == b_up) dir_press(0, -1); else if (b == b_down) dir_press(0, 1);
         else if (b == b_left) dir_press(-1, 0); else if (b == b_right) dir_press(1, 0);
+#ifdef DSFLIP_OCR
+        else if ((b == b_l || b == b_r) && scr == SC_OCR) {
+            if (ocr_sel >= 0 && ocr_sel < ocr_flat_n) {
+                OcrWord *w = &ocr_res.lines[ocr_flat_line[ocr_sel]].words[ocr_flat_word[ocr_sel]];
+                if (w->n_matches > 0) {
+                    if (b == b_l) ocr_match_sel = (ocr_match_sel + w->n_matches - 1) % w->n_matches;
+                    else ocr_match_sel = (ocr_match_sel + 1) % w->n_matches;
+                    ocr_scroll = 0; ocr_anki_msg[0] = 0; play(SND_MOVE); dirty_bot = 1;
+                }
+            }
+        }
+#endif
         else if (b == b_l && scr == SC_SET) adjust(-1); else if (b == b_r && scr == SC_SET) adjust(1);
         else if (b == b_l && scr == SC_MAIN) adjust_main_bri(-1); else if (b == b_r && scr == SC_MAIN) adjust_main_bri(1);
     } else if (type == 0x602) {                     /* SDL_JOYHATMOTION */

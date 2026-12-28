@@ -234,6 +234,8 @@ int ocr_lookup_run(const uint32_t *xrgb, int w, int h, int stride, int scale, Oc
                 if (st + ln > tl->char_count) ln = tl->char_count - st;
                 memcpy(piece.chars, &tl->chars[st], ln * sizeof(SafirCharBox));
                 piece.char_count = (uint16_t)ln;
+                ol->words[wi].start = (int)st;
+                ol->words[wi].count = (int)ln;
                 fill_line_utf8(&piece, ol->words[wi].word, sizeof(ol->words[wi].word));
                 SafirDictMatch ms[OCR_MAX_MATCHES];
                 size_t n = safir_dict_lookup_all(&g_dict, tl, (uint16_t)st, ms, OCR_MAX_MATCHES);
@@ -244,6 +246,8 @@ int ocr_lookup_run(const uint32_t *xrgb, int w, int h, int stride, int scale, Oc
                                           m->reading, sizeof(m->reading), m->gloss, sizeof(m->gloss));
                     trim_related_words(m->gloss);
                     m->freq = ms[mi].freq_rank;
+                    m->pos_mask = ms[mi].pos_mask;
+                    m->pitch_mask = ms[mi].pitch_mask;
                 }
             }
         }

@@ -17,10 +17,14 @@ typedef struct {
     char reading[64];
     char gloss[OCR_GLOSS_MAX];
     uint16_t freq;
+    uint16_t pos_mask;
+    uint8_t pitch_mask;
 } OcrMatch;
 
 typedef struct {
     char word[OCR_TEXT_MAX];
+    int start;   /* char index in line text */
+    int count;   /* char count */
     OcrMatch matches[OCR_MAX_MATCHES];
     int n_matches;
 } OcrWord;

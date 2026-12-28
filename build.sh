@@ -15,8 +15,9 @@ RC=src/third_party/rcheevos
 SAFIR_DIR="${SAFIR_DIR:-$(cd "$PWD/../../OCR/safir" 2>/dev/null && pwd)}"
 OCR_SRCS=""; OCR_INC=""; OCR_DEFS=""
 if [ -d "$SAFIR_DIR/core" ]; then
-    OCR_SRCS="src/ocr_lookup.c $SAFIR_DIR/core/safir_ledger.c $SAFIR_DIR/core/ocr/safir_ocr_vocr.c \
+    OCR_SRCS="src/ocr_lookup.c src/anki_net.c $SAFIR_DIR/core/safir_ledger.c $SAFIR_DIR/core/ocr/safir_ocr_vocr.c \
       $SAFIR_DIR/core/dict/safir_deinflect.c $SAFIR_DIR/core/dict/safir_dict.c $SAFIR_DIR/core/dict/safir_inflate.c $SAFIR_DIR/core/layout/safir_text.c $SAFIR_DIR/core/crop/safir_crop.c $SAFIR_DIR/core/crop/safir_jpeg_crop.c $SAFIR_DIR/core/crop/safir_prescan.c \
+      $SAFIR_DIR/core/anki/safir_anki.c \
       $SAFIR_DIR/libs/vocr/vocr.c $SAFIR_DIR/libs/vocr/vocr_lines.c $SAFIR_DIR/libs/vocr/vocr_textspot6.c $SAFIR_DIR/libs/vocr/vocr_lines_rows.c \
       $SAFIR_DIR/libs/picojpeg/picojpeg.c"
     OCR_INC="-Isrc/third_party/safir_override -I$SAFIR_DIR/include -I$SAFIR_DIR/libs/vocr -I$SAFIR_DIR/libs/picojpeg -I$SAFIR_DIR/core/ocr"
