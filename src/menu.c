@@ -1497,7 +1497,8 @@ static void ocr_open(void) {
         if (!inited_ocr) {
             inited_ocr = 1;
             const char *base = getenv("DSFLIP_OCR_DIR");
-            if (!base || !*base) base = "/usr/share/superdrastic/ocr";
+            if (!base || !*base) base = getenv("BANANAFRONT_OCR_DIR");
+            if (!base || !*base) base = "/data/banana/ocr";
             char mp[512], sp[512], dp[512];
             snprintf(mp, sizeof(mp), "%s/VOCR6.2_N_w8g2.vocr", base);
             snprintf(sp, sizeof(sp), "%s/textspot8_t64n8c16_w8.vtsp", base);
