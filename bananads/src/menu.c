@@ -1354,7 +1354,7 @@ static void draw_bottom(void) {
                             len++;
                             if (len >= (int)sizeof(ln) - 1) break;
                             ln[len] = 0;
-                            if (text_w(&F_REG, ln, S(15), 9999) > maxw) {
+                            if (text_w(&F_REG, ln, S(19), 9999) > maxw) {
                                 if (last_space > 0) { len = last_space; ln[len] = 0; }
                                 else { len--; if (len < 1) len = 1; ln[len] = 0; }
                                 break;
@@ -1362,15 +1362,15 @@ static void draw_bottom(void) {
                         }
                         ln[len] = 0;
                         if (gy2 >= gloss_top && gy2 < gy1)
-                            text(c, &F_REG, ln, gx0 + S(14), gy2, S(15), C_BODY, gx1-gx0-S(28), 0);
-                        gy2 += S(20);
+                            text(c, &F_REG, ln, gx0 + S(14), gy2, S(19), C_BODY, gx1-gx0-S(28), 0);
+                        gy2 += S(24);
                         p += len;
                         if (*p == '\n') p++;
                         while (*p == ' ') p++;
                         if (gy2 > gy1 + S(400)) { p = ""; break; }
                     }
                 } else if (ow->n_matches == 0 && gy2 >= gloss_top && gy2 < gy1) {
-                    text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
+                    text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(19), C_GREY, gx1-gx0-S(24), 0);
                 }
             } else {
                 text(c, &F_REG, "D-pad/stick: word. L/R: match.", gx0 + S(10), gy, S(15), C_GREY, gx1-gx0-S(20), 0);
@@ -1729,7 +1729,6 @@ static void ocr_open(void) {
     {
         static int inited_ocr = 0, init_ok = 0;
         if (!inited_ocr) {
-            inited_ocr = 1;
             const char *cands[3];
             cands[0] = getenv("BANANADS_OCR_DIR");
             if (!cands[0] || !cands[0][0]) cands[0] = getenv("DSFLIP_OCR_DIR");
@@ -1749,6 +1748,7 @@ static void ocr_open(void) {
             if (!ocr_file_at(base, ocr_dict_name())) dp[0] = 0;   /* never a different dictionary than the one selected */
             init_ok = (ocr_lookup_init(mp, sp, dp) == 0);
             if (!init_ok) snprintf(ocr_msg, sizeof(ocr_msg), "OCR init failed: %.60s", ocr_lookup_last_error());
+            else inited_ocr = 1;   /* only a good init latches: a failed one retries (and reports) next open */
         }
         if (init_ok) {
             int gw = pw[0], gh = ph[0];

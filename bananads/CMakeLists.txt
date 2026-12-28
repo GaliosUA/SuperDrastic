@@ -294,7 +294,9 @@ if(DRM_FOUND AND BANANADS_KMS)
             ${BANANADS_SAFIR_DIR}/libs/vocr/vocr.c ${BANANADS_SAFIR_DIR}/libs/vocr/vocr_lines.c
             ${BANANADS_SAFIR_DIR}/libs/vocr/vocr_textspot6.c ${BANANADS_SAFIR_DIR}/libs/vocr/vocr_lines_rows.c
             ${BANANADS_SAFIR_DIR}/libs/picojpeg/picojpeg.c)
-        target_include_directories(bananads PRIVATE ${BANANADS_SAFIR_DIR}/include ${BANANADS_SAFIR_DIR}/libs/vocr
+        # safir_override first: its safir_ledger.h sizes the OCR pools for this handheld
+        # (the upstream header's weights pool is too small for the VOCR model: POOL_OCR_WEIGHTS_OOM)
+        target_include_directories(bananads PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/safir_override ${BANANADS_SAFIR_DIR}/include ${BANANADS_SAFIR_DIR}/libs/vocr
             ${BANANADS_SAFIR_DIR}/libs/picojpeg ${BANANADS_SAFIR_DIR}/core/ocr)
         target_compile_definitions(bananads PRIVATE BANANADS_OCR=1)
     endif()
