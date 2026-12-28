@@ -1699,10 +1699,7 @@ static void back(void) {
     case SC_QUIT: case SC_RESTART: scr = SC_MAIN; dirty_bot = 1; break;
     case SC_QUIT_NOSAVE: scr = SC_QUIT; dirty_bot = 1; break;
     case SC_MIC: case SC_CHEAT: scr = SC_SET; dirty_bot = 1; break;
-    case SC_OCR:
-        if (ocr_show_gloss) { ocr_show_gloss = 0; ocr_scroll = 0; dirty_bot = 1; }
-        else { scr = SC_SET; dirty_bot = 1; }
-        break;
+    case SC_OCR: play(SND_BACK); close_menu(); break;    /* B leaves OCR straight to the game (A shows the gloss again) */
     default: scr = SC_MAIN; dirty_top = dirty_bot = 1; break;
     }
 }
@@ -1845,6 +1842,9 @@ static void handle(const bmenu_ev *e) {
     boost(400);
     if (scr == SC_BUSY) return;
     if (b == BM_MENU || b == BM_START) { play(SND_BACK); close_menu(); }
+#ifdef BANANADS_OCR
+    else if (b == BM_OCR) { if (scr == SC_OCR) { play(SND_BACK); close_menu(); } else ocr_open(); }    /* R3: into OCR, and back out to the game */
+#endif
     else if (b == BM_A) activate();
     else if (b == BM_B) back();
     else if (b == BM_Y && scr == SC_LOAD && undo_ok) do_load(-1);

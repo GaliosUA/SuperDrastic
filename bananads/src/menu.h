@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-enum { BM_A, BM_B, BM_Y, BM_L, BM_R, BM_START, BM_UP, BM_DOWN, BM_LEFT, BM_RIGHT, BM_MENU, BM_X };
+enum { BM_A, BM_B, BM_Y, BM_L, BM_R, BM_START, BM_UP, BM_DOWN, BM_LEFT, BM_RIGHT, BM_MENU, BM_X, BM_OCR };
 enum { BM_EV_KEY = 1, BM_EV_TOUCH = 2 };
 typedef struct {
     int kind;      // BM_EV_KEY: key (BM_*) and down; BM_EV_TOUCH: a touch going down at (x, y), bottom panel pixels
