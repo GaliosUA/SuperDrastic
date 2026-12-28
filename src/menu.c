@@ -1751,10 +1751,7 @@ static void back(void) {
     case SC_QUIT: scr = SC_MAIN; dirty_bot = 1; break;
     case SC_QUIT_NOSAVE: scr = SC_QUIT; dirty_bot = 1; break;
     case SC_MIC: scr = SC_SET; dirty_bot = 1; break;
-    case SC_OCR:
-        if (ocr_show_gloss) { ocr_show_gloss = 0; ocr_scroll = 0; dirty_bot = 1; }
-        else { scr = SC_SET; dirty_bot = 1; }
-        break;
+    case SC_OCR: play(SND_BACK); close_menu(); break;    /* B leaves OCR straight to the game (A shows the gloss again) */
     case SC_KEYS: scr = SC_MAIN; dirty_bot = 1; break;
     default: scr = SC_MAIN; dirty_top = dirty_bot = 1; break;
     }
@@ -1967,7 +1964,7 @@ static void handle_sdl(const uint8_t *e) {
 #endif
         else if (b == b_x && scr == SC_QUIT) quit_nosave_ask();
         else if (b == b_x && scr == SC_MAIN) keys_open();
-        else if (b == b_ocr && b_ocr >= 0) { ocr_open(); dirty_bot = 1; }
+        else if (b == b_ocr && b_ocr >= 0) { if (scr == SC_OCR) { play(SND_BACK); close_menu(); } else { ocr_open(); dirty_bot = 1; } } /* a second stick click returns to the game */
         else if (b == b_up) dir_press(0, -1); else if (b == b_down) dir_press(0, 1);
         else if (b == b_left) dir_press(-1, 0); else if (b == b_right) dir_press(1, 0);
 #ifdef DSFLIP_OCR
