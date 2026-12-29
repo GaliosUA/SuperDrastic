@@ -1833,6 +1833,14 @@ static void tap(int px, int py) {               /* a touch-down on the bottom pa
     if (in_rect(R_HEAD_B, px, py) || in_rect(R_FOOT_L, px, py)) { back(); return; }
     if (in_rect(R_FOOT_R, px, py)) { activate(); return; }
     if (scr == SC_LOAD && undo_ok && in_rect(R_UNDO, px, py)) { do_load(-1); return; }
+#ifdef DSFLIP_OCR
+    if (scr == SC_OCR && ocr_flat_n > 0 && in_rect(R_UNDO, px, py)) {
+        snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Sending to Anki...");
+        dirty_bot = 1; redraw();
+        ocr_anki_send_selected();
+        dirty_bot = 1; return;
+    }
+#endif
     if (scr == SC_MAIN) {
         for (int i = 0; i < 6; i++) if (in_rect(R_TILE[i], px, py)) { sel_main = i; dirty_bot = 1; activate(); return; }
         if (in_rect(R_KEYS, px, py)) { keys_open(); return; }
