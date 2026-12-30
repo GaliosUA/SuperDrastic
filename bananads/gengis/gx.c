@@ -297,11 +297,14 @@ static void gx_polygon(gx_t *H, const gx_poly *p, unsigned bin_top, unsigned bin
          * one unit on every line where the span's vertical rate is nonzero lifts those back.
          * Gated on affine spans: perspective spans' errors are dominated by the kernels' reciprocal
          * approximation, which neither nudge addresses. (Measurements in the commit message.) */
-        int dtline = 0;
+        int dtline = 0, dsline = 0;
         if (nl > 1) {
             const int t0 = (int16_t)(*(const uint32_t *)(sp + 4 * GX_SPS) >> 16);
             const int t1 = (int16_t)(*(const uint32_t *)(sp + 4 * GX_SPS + 4 * (nl - 1)) >> 16);
+            const int s0 = (int16_t)(*(const uint32_t *)(sp + 4 * GX_SPS) & 0xFFFF);
+            const int s1 = (int16_t)(*(const uint32_t *)(sp + 4 * GX_SPS + 4 * (nl - 1)) & 0xFFFF);
             dtline = (t1 - t0) / (nl - 1);
+            dsline = (s1 - s0) / (nl - 1);
         }
         for (int l = 0; l < nl; l++) {
             uint16_t *st = (uint16_t *)(sp + 4 * GX_SPS + 4 * l);
@@ -332,6 +335,8 @@ static void gx_polygon(gx_t *H, const gx_poly *p, unsigned bin_top, unsigned bin
             }
             st[0] += dst[0] > 0x400;
             st[1] += dst[1] > 0x400;
+            if (dsline > 0 && (((uint16_t)st[0]) & 15) == 15) st[0]++;
+            else if (dsline < 0 && (((uint16_t)st[0]) & 15) == 1) st[0]--;
             if (dtline) st[1] += 1;
         }
     }
