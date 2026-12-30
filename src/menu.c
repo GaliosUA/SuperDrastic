@@ -239,8 +239,12 @@ static int font_load(font *F, const char *const *paths, int n) {
  * font lacks is drawn (a game's name in Korean, Japanese or Chinese with BananaOS in English, BananaLinux #349) */
 static pthread_once_t cjk_once = PTHREAD_ONCE_INIT;
 static void cjk_load(void) {
-    const char *const cjk[] = { getenv("DSFLIP_FONT_CJK"), "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf" };
-    if (!font_load(&F_CJK, cjk, 2)) dsflip_log("[menu] no CJK font\n");
+    const char *const cjk[] = {
+        getenv("DSFLIP_FONT_CJK"),
+        "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-ja.ttf",
+        "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf"
+    };
+    if (!font_load(&F_CJK, cjk, 3)) dsflip_log("[menu] no CJK font\n");
 }
 static int cjk_ready(void) { pthread_once(&cjk_once, cjk_load); return F_CJK.ok; }
 static int utf8_next(const char **s) {
