@@ -301,11 +301,14 @@ static unsigned tex_min_alpha(const poly_t *P, unsigned cap) {
  * texel on minified and mirrored spans instead. DraStic's native interpolation has no such step. */
 void centre_texcoords(uint8_t *spans, unsigned sps, unsigned nlines, unsigned flags) {
     if ((flags & 0x22) != 0x22) return;   /* textured (2), no perspective (0x20) */
-    int dtline = 0;
+    int dtline = 0, dsline = 0;
     if (nlines > 1) {
         const int t0 = (int16_t)(*(const uint32_t *)(spans + 4 * sps) >> 16);
         const int t1 = (int16_t)(*(const uint32_t *)(spans + 4 * sps + 4 * (nlines - 1)) >> 16);
+        const int s0 = (int16_t)(*(const uint32_t *)(spans + 4 * sps) & 0xFFFF);
+        const int s1 = (int16_t)(*(const uint32_t *)(spans + 4 * sps + 4 * (nlines - 1)) & 0xFFFF);
         dtline = (t1 - t0) / (nlines - 1);
+        dsline = (s1 - s0) / (nlines - 1);
     }
     for (unsigned l = 0; l < nlines; l++) {
         uint16_t *st = (uint16_t *)(spans + 4 * sps + 4 * l);
@@ -333,6 +336,8 @@ void centre_texcoords(uint8_t *spans, unsigned sps, unsigned nlines, unsigned fl
         }
         st[0] += dst[0] > 0x400;
         st[1] += dst[1] > 0x400;
+        if (dsline > 0 && (((uint16_t)st[0]) & 15) == 15) st[0]++;
+        else if (dsline < 0 && (((uint16_t)st[0]) & 15) == 1) st[0]--;
         if (dtline) st[1] += 1;
     }
 }
