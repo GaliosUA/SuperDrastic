@@ -4,7 +4,7 @@
 // not read the CJK font (7 MB on a 2 GB handheld).
 //   cc -O1 -Isrc -Isrc/third_party/stb -o /tmp/menu-cjk-test tools/menu-cjk-test.c src/lang.c -ldl -lpthread -lm
 // Builds src/menu.c into the test (its text functions are static). Fonts: $BANANA_RNDS_FONTS (the folder with
-// PixelifySans-*.ttf and fusion-pixel-12px-proportional-zh_hans.ttf, e.g. BananaLinux's ui/assets/rnds/fonts), else
+// PixelifySans-*.ttf and fusion-pixel-12px-proportional-ja.ttf (or zh_hans fallback), e.g. BananaLinux's ui/assets/rnds/fonts), else
 // /usr/share/banana/rnds/fonts; exits 77 (skipped) without them.
 #include "../src/menu.c"
 #include <stdarg.h>
@@ -82,7 +82,8 @@ int main(void)
     char med[512], reg[512], cjk[512];
     snprintf(med, sizeof med, "%s/PixelifySans-Medium.ttf", dir);
     snprintf(reg, sizeof reg, "%s/PixelifySans-Regular.ttf", dir);
-    snprintf(cjk, sizeof cjk, "%s/fusion-pixel-12px-proportional-zh_hans.ttf", dir);
+    snprintf(cjk, sizeof cjk, "%s/fusion-pixel-12px-proportional-ja.ttf", dir);
+    if (access(cjk, R_OK)) snprintf(cjk, sizeof cjk, "%s/fusion-pixel-12px-proportional-zh_hans.ttf", dir);
     if (access(med, R_OK) || access(reg, R_OK) || access(cjk, R_OK)) { printf("skip: no fonts in %s\n", dir); return 77; }
     setenv("DSFLIP_FONT_CJK", cjk, 1);
     setenv("BANANA_LANGUAGE", "en", 1);            // English: no translation, so no reason to read the CJK font up front

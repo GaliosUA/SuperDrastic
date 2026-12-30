@@ -333,8 +333,12 @@ static int ui_start(void) {                           /* with mx held */
     }
     if (!font_ok) { dsflip_log("[ui] no font: pop-ups off\n"); return 0; }
     if (lang_init("superdrastic")) {   /* the language (BananaLinux's settings.conf), and the pixel font for it */
-        const char *const cjk[] = { getenv("DSFLIP_FONT_CJK"), "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf" };
-        for (int i = 0; i < 2 && !cjk_ok; i++) {
+        const char *const cjk[] = {
+            getenv("DSFLIP_FONT_CJK"),
+            "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-ja.ttf",
+            "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf"
+        };
+        for (int i = 0; i < 3 && !cjk_ok; i++) {
             FILE *f = cjk[i] ? fopen(cjk[i], "rb") : 0; if (!f) continue;
             fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
             unsigned char *d = n > 0 ? malloc((size_t)n) : 0;
