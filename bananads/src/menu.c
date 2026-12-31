@@ -1280,14 +1280,6 @@ static void draw_bottom(void) {
             snprintf(info, sizeof(info), "%d line%s  %.0fms", ocr_res.n_lines, ocr_res.n_lines==1?"":"s", ocr_res.total_ms);
             text(c, &F_REG, info, gx1 - S(8), gy0 - S(18), S(13), C_GREY, 0, 2);
 
-            /* Sentence area */
-            for (int i = 0; i < ocr_res.n_lines; i++) {
-                OcrLine *ol = &ocr_res.lines[i];
-                box(c, gx0, y, gx1, y + S(30), S(6), 1, C_LINE, C_PANEL);
-                text(c, &F_MED, ol->text[0] ? ol->text : "(?)", gx0 + S(10), y + S(5), S(18), C_LIGHT, gx1-gx0-S(20), 0);
-                y += S(34);
-            }
-
             /* Word chips (selectable) */
             int wx = gx0;
             int wy = y;
