@@ -332,7 +332,8 @@ static int ui_start(void) {                           /* with mx held */
         fclose(f);
     }
     if (!font_ok) { dsflip_log("[ui] no font: pop-ups off\n"); return 0; }
-    if (lang_init("superdrastic")) {   /* the language (BananaLinux's settings.conf), and the pixel font for it */
+    lang_init("superdrastic");   /* the language (BananaLinux's settings.conf) */
+    {   /* the pixel font for characters the theme font lacks (CJK game names even in English UI) */
         const char *const cjk[] = {
             getenv("DSFLIP_FONT_CJK"),
             "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-ja.ttf",
@@ -347,8 +348,8 @@ static int ui_start(void) {                           /* with mx held */
             } else free(d);
             fclose(f);
         }
-        dsflip_log("[ui] language %s, translated by %s\n", lang_name(), lang_by());
     }
+    if (lang_active()) dsflip_log("[ui] language %s, translated by %s\n", lang_name(), lang_by());
     font_reg = font;                                 /* Pixelify Sans Regular for second lines, when the theme has it */
     {   FILE *f = fopen(REG_FONT, "rb");
         if (!f) f = fopen("/usr/share/banana/rnds/fonts/PixelifySans-Regular.ttf", "rb");   /* BananaOS */
