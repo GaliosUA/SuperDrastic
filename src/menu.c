@@ -1193,15 +1193,20 @@ static void draw_bottom(void) {
             int wx = gx0;
             int wy = y;
             int chip_h = S(24);
+            int fs = S(14);
+            int row_max = gx1 - gx0;
             for (int fi = 0; fi < ocr_flat_n; fi++) {
                 OcrWord *ow = &ocr_res.lines[ocr_flat_line[fi]].words[ocr_flat_word[fi]];
-                int tw = text_w(&F_REG, ow->word, S(14), 9999);
+                int tw = text_w(&F_REG, ow->word, fs, 9999);
                 int cw = tw + S(16);
+                if (cw > row_max) cw = row_max; /* keep uniform font; long token gets full row */
                 if (cw < S(28)) cw = S(28);
                 if (wx + cw > gx1 && wx > gx0) { wx = gx0; wy += chip_h + S(4); }
+                if (cw == row_max && wx > gx0) { wx = gx0; wy += chip_h + S(4); }
                 int sel = (fi == ocr_sel);
                 box(c, wx, wy, wx + cw, wy + chip_h, S(4), 1, sel ? C_BLUE : C_LINE, sel ? C_BLUE : C_DIMBG);
-                text(c, &F_REG, ow->word, wx + S(8), wy + S(4), S(14), sel ? C_ONSEL : C_CYAN, 0, 0);
+                int ty = wy + (chip_h - fs) / 2;
+                text(c, &F_REG, ow->word, wx + S(8), ty, fs, sel ? C_ONSEL : C_CYAN, cw - S(16), 0);
                 if (R_OCR_WORD_N < 64) {
                     R_OCR_WORD[R_OCR_WORD_N] = (rect){ wx, wy, wx + cw, wy + chip_h };
                     R_OCR_WORD_N++;
